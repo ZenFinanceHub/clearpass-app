@@ -1,4 +1,13 @@
-import { test, expect, PRODUCTION_HOSTS, SUPABASE_HOST, RAILWAY_HOST } from './support';
+import {
+  test,
+  expect,
+  PRODUCTION_HOSTS,
+  SUPABASE_HOST,
+  RAILWAY_HOST,
+  APP_SUPABASE_ORIGIN,
+  APP_API_ORIGIN,
+  SUPABASE_AUTH_STORAGE_KEY,
+} from './support';
 import type { Page } from '@playwright/test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -60,6 +69,36 @@ for (const [name, host] of [
     expect(network.acknowledgeUnexpected().map((r) => r.host)).toContain(host);
   });
 }
+
+// The backend the export is configured for (production, or a local stack on
+// loopback): stubbed too, so a synthetic session never reaches a real server.
+test('the configured Supabase origin is answered by the synthetic stub', async ({ page, network }) => {
+  expect(await browserFetch(page, `${APP_SUPABASE_ORIGIN}/auth/v1/user`)).toBe(401);
+  const host = new URL(APP_SUPABASE_ORIGIN).hostname;
+  const seen = network.requests.filter((r) => r.host === host);
+  expect(seen.length).toBeGreaterThan(0);
+  expect(seen.every((r) => r.stub === 'supabase')).toBe(true);
+});
+
+test('the configured API origin is answered by the synthetic stub', async ({ page, network }) => {
+  expect(await browserFetch(page, `${APP_API_ORIGIN}/api/explain`, { method: 'POST', body: '{}' })).toBe(200);
+  const host = new URL(APP_API_ORIGIN).hostname;
+  const seen = network.requests.filter((r) => r.host === host);
+  expect(seen.length).toBeGreaterThan(0);
+  expect(seen.every((r) => r.stub === 'railway')).toBe(true);
+});
+
+test('the session storage key matches the configured Supabase URL (supabase-js derivation)', async () => {
+  expect(SUPABASE_AUTH_STORAGE_KEY).toBe(`sb-${new URL(APP_SUPABASE_ORIGIN).hostname.split('.')[0]}-auth-token`);
+});
+
+test('a loopback port other than the export is blocked and flagged', async ({ page, network, baseURL }) => {
+  const port = [59_999, 59_998].find(
+    (p) => ![baseURL, APP_SUPABASE_ORIGIN, APP_API_ORIGIN].some((o) => new URL(o!).port === String(p)),
+  );
+  expect(await browserFetch(page, `http://127.0.0.1:${port}/e2e-guard-probe`)).toBe('blocked');
+  expect(network.acknowledgeUnexpected().map((r) => r.url)).toContain(`http://127.0.0.1:${port}/e2e-guard-probe`);
+});
 
 test('navigating the page itself to production is blocked', async ({ page, network }) => {
   await page.goto('https://clearpass-app.vercel.app/').catch(() => {});

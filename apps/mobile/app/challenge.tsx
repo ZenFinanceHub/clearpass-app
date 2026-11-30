@@ -25,6 +25,7 @@ import { Pip } from '@/src/components/Pip';
 import { useTheme } from '@/src/theme';
 import { Colors } from '@/src/constants/theme';
 import { useFeatureUsed } from '@/src/useFeatureUsed';
+import { Icon } from '@/src/ui/Icon';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -579,11 +580,11 @@ function ResultsView({
               <Text style={[styles.breakdownTitle, { color: theme.subTextColor }]}>{'QUESTION BREAKDOWN'}</Text>
               <View style={styles.breakdownLegend}>
                 <View style={styles.legendItem}>
-                  <Text style={styles.tickGreen}>{'[V]'}</Text>
+                  <View style={styles.tickCell}><Icon name="checkmark" size={16} color={Colors.emerald} /></View>
                   <Text style={[styles.legendLabel, { color: theme.subTextColor }]}>{' You'}</Text>
                 </View>
                 <View style={styles.legendItem}>
-                  <Text style={styles.tickIndigo}>{'[V]'}</Text>
+                  <View style={styles.tickCell}><Icon name="checkmark" size={16} color={Colors.indigo} /></View>
                   <Text style={[styles.legendLabel, { color: theme.subTextColor }]}>{' '}{opponentName}</Text>
                 </View>
               </View>
@@ -596,8 +597,12 @@ function ResultsView({
                     <Text style={[styles.breakdownQText, { color: theme.textColor }]} numberOfLines={1}>
                       {q.questionText.length > 36 ? q.questionText.slice(0, 36) + '...' : q.questionText}
                     </Text>
-                    <Text style={myOk ? styles.tickGreen : styles.tickRed}>{myOk ? '[V]' : '[X]'}</Text>
-                    <Text style={oppOk ? styles.tickIndigo : styles.tickGrey}>{oppOk ? '[V]' : '[X]'}</Text>
+                    <View style={styles.tickCell}>
+                      <Icon name={myOk ? 'checkmark' : 'close'} size={16} color={myOk ? Colors.emerald : '#EF4444'} accessibilityLabel={myOk ? 'You: correct' : 'You: wrong'} />
+                    </View>
+                    <View style={styles.tickCell}>
+                      <Icon name={oppOk ? 'checkmark' : 'close'} size={16} color={oppOk ? Colors.indigo : '#D1D5DB'} accessibilityLabel={`${opponentName}: ${oppOk ? 'correct' : 'wrong'}`} />
+                    </View>
                   </View>
                 );
               })}
@@ -1352,10 +1357,7 @@ const styles = StyleSheet.create({
   breakdownRowBorder: { borderBottomWidth: 0.5, borderBottomColor: '#F3F4F6' },
   breakdownQNum:  { fontSize: 11, fontWeight: '700', width: 24 },
   breakdownQText: { flex: 1, fontSize: 12 },
-  tickGreen:  { fontSize: 13, fontWeight: '900', color: Colors.emerald, width: 28, textAlign: 'center' },
-  tickRed:    { fontSize: 13, fontWeight: '900', color: '#EF4444', width: 28, textAlign: 'center' },
-  tickIndigo: { fontSize: 13, fontWeight: '900', color: Colors.indigo, width: 28, textAlign: 'center' },
-  tickGrey:   { fontSize: 13, fontWeight: '900', color: '#D1D5DB', width: 28, textAlign: 'center' },
+  tickCell:   { width: 28, alignItems: 'center', justifyContent: 'center' },
 
   challengeAgainBtn: {
     backgroundColor: Colors.indigo,

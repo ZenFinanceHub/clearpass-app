@@ -28,6 +28,7 @@ require('dotenv').config({ path: __dirname + '/../.env' });
 
 const { createClient } = require('@supabase/supabase-js');
 const { deleteInstructorDocuments } = require('../lib/instructorDocuments');
+const { readinessEstimate } = require('../lib/readinessEstimate');
 
 const INSTRUCTOR_EMAIL = 'enquiries+instructor@zen-finance.co.uk';
 const TEST_LEARNER_EMAIL_RE = /^test-learner-\d+@zen-finance\.co\.uk$/;
@@ -321,7 +322,9 @@ async function main() {
       xp: l.xp,
     };
 
-    const { score: readinessScore, weakTopics } = calculateReadiness(progressCore);
+    const { weakTopics } = calculateReadiness(progressCore);
+    // D24: store the shared readiness estimate, not the retired formula.
+    const readinessScore = readinessEstimate(progressCore).value;
 
     const progress = {
       ...freshProgressDefaults(user.id),

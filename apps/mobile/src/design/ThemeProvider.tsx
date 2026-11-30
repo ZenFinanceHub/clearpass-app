@@ -6,6 +6,7 @@ import { useInterFonts } from './fonts';
 import { resolveReduceMotion } from './motion';
 import {
   buildColorTokens,
+  buildStrokes,
   interFamily,
   LARGE_TEXT_MULTIPLIER,
   maxFontScale,
@@ -14,6 +15,7 @@ import {
   typeScale,
   type ColorScheme,
   type ColorTokens,
+  type StrokeTokens,
   type FontWeight,
   type TextVariant,
 } from './tokens';
@@ -75,6 +77,9 @@ export function useReduceMotion(): boolean {
 
 export interface DesignTheme {
   colors: ColorTokens;
+  /** Outline / focus-ring widths (heavier with High Contrast). */
+  strokes: StrokeTokens;
+  highContrast: boolean;
   scheme: ColorScheme;
   space: typeof space;
   radii: typeof radii;
@@ -124,6 +129,8 @@ export function useDesignTheme(): DesignTheme {
 
     return {
       colors,
+      strokes: buildStrokes(highContrast),
+      highContrast,
       scheme,
       space,
       radii,

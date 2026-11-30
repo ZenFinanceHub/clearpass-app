@@ -10,6 +10,8 @@ import {
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { uiV2 } from '@/src/uiFlags';
+import { Icon } from '@/src/ui/Icon';
+import { PracticeHubV2 } from '@/src/practice/PracticeHubV2';
 import { AskPipAboutThis } from '@/src/nav/AskPipAboutThis';
 import { incorrectForAskPip } from '@/src/nav/askPip';
 import {
@@ -24,12 +26,13 @@ import {
   UserProgress,
   XP_REWARDS,
   awardXp,
-  calculateReadiness,
   checkAchievements,
   initQuestionState,
   updateQuestionState,
 } from '@clearpass/core';
-import { recordAnswer, selectPracticeQuestions, getDueQuestions } from '@/src/spacedRepetition';
+import { recordAnswer, selectPracticeQuestions, getDueQuestions, loadSRState } from '@/src/spacedRepetition';
+import { addSessionToPracticeStats, learnerReadiness, mergePracticeStats, practiceStatsFromReviews } from '@/src/readinessData';
+import { topicLookup } from '@/src/passProbability';
 import { allQuestions, getQuestionById } from '@clearpass/content';
 import {
   createFreshUserProgress,
@@ -53,12 +56,14 @@ import { cancelStreakProtectionNotification, rescheduleStudyNudges } from '@/src
 import { ReminderOffer, useReminderOffer } from '@/src/components/ReminderOffer';
 import { FREE_QUESTION_LIMIT, isPremium } from '@/src/subscription';
 import { afterAnswer, canStartSession } from '@/src/practiceFlow';
+import { answeredTodayFrom, isLastFreeQuestion, practiceAllowanceLabel } from '@/src/freeAllowance';
+import { paywallHref } from '@/src/paywallNav';
 import { explainAnswer } from '@clearpass/ai';
 import { getProxyUrl } from '@/src/proxyUrl';
 import { getAccessToken } from '@/src/getAccessToken';
 import { handleSessionExpired } from '@/src/handleSessionExpired';
 import { TOPIC_LABELS } from '@/src/tutorNudges';
-import { checkAndTriggerCelebrations, CelebrationEvent } from '@/src/celebrations';
+import { claimCelebrations, type Celebration } from '@/src/celebrations';
 import { hasStreakMilestone, maybeRequestReview, ReviewTrigger } from '@/src/reviewPrompt';
 import { Pip } from '@/src/components/Pip';
 import { PaywallPrompt } from '@/src/components/PaywallPrompt';
@@ -75,6 +80,7 @@ import { useAccessibility } from '@/src/AccessibilityContext';
 import { useTheme } from '@/src/theme';
 import { Colors } from '@/src/constants/theme';
 import { AnswerOptions, LABELS } from '@/src/components/AnswerOptions';
+import { quizColors } from '@/src/design/quizColors';
 
 const SESSION_SIZE = 10;
 const BATTLE_PER_TOPIC = 5;
@@ -98,6 +104,12 @@ const TOPIC_EMOJI: Record<TopicCategory, string> = {
   [TopicCategory.AccidentsAndEmergencies]: '🚨',
   [TopicCategory.VehicleLoading]: '📦',
 };
+
+/** UX-R item 3: theme-aware question card (was always white: Dark Mode question text vanished). */
+function questionCardColors(theme: ReturnType<typeof useTheme>) {
+  const q = quizColors(theme);
+  return { backgroundColor: q.card, borderColor: q.cardBorder, borderLeftColor: q.cardAccent, borderWidth: q.hairline };
+}
 
 function questionNeedsImage(q: Question): boolean {
   const hay = (q.questionText + ' ' + q.options.join(' ')).toLowerCase();
@@ -174,6 +186,8 @@ export default function PracticeScreen() {
   // Set when this session ended because the free daily limit was reached:
   // the results screen then also shows the limit message + upgrade CTA.
   const [limitReached, setLimitReached] = useState(false);
+  // "N of 10 free questions left today" on the start screen (null = Pro).
+  const [allowanceLabel, setAllowanceLabel] = useState<string | null>(null);
   const reminderOffer = useReminderOffer(phase === 'dailyLimit' || (phase === 'results' && limitReached));
 
   const [questions, setQuestions] = useState<Question[]>([]);
@@ -222,9 +236,8 @@ export default function PracticeScreen() {
 
   const [sessionStreakDays, setSessionStreakDays] = useState(0);
   const [sessionTutorNudge, setSessionTutorNudge] = useState<{ topic: string; topicKey: string } | null>(null);
-  const [celebQueue, setCelebQueue] = useState<CelebrationEvent[]>([]);
   const reviewTriggerRef = useRef<ReviewTrigger | null>(null);
-  const [activeCelebration, setActiveCelebration] = useState<CelebrationEvent | null>(null);
+  const [activeCelebration, setActiveCelebration] = useState<Celebration | null>(null);
 
   const [dailyChallengeDisplay, setDailyChallengeDisplay] = useState<DailyChallenge | null>(null);
   const [challengeJustCompletedFlash, setChallengeJustCompletedFlash] = useState(false);
@@ -275,6 +288,11 @@ export default function PracticeScreen() {
   }, [currentIndex, battleDisplay.idx]);
 
   useEffect(() => {
+    // Same count and reset rule startSession gates on (src/freeAllowance).
+    void loadUserProgress().then((p) => {
+      const today = new Date().toISOString().split('T')[0];
+      setAllowanceLabel(practiceAllowanceLabel(p?.isPro ?? false, answeredTodayFrom(p, today)));
+    }).catch(() => setAllowanceLabel(null));
     void getWeakSpotQuestions().then(ids => setWeakSpotCount(ids.length));
     void getDueQuestions(allQuestions.map(q => q.id), 100).then(ids => setDueCount(ids.length));
   }, [phase === 'start' ? phase : null]);
@@ -336,11 +354,12 @@ export default function PracticeScreen() {
   // (via src/purchaseGate) whether that means Stripe Checkout or an iOS
   // coming-soon state.
   function handleProUpgrade() {
-    router.push('/paywall');
+    router.push(paywallHref('practice', '/(tabs)/practice') as never);
   }
 
   async function startSession() {
     void cancelStreakProtectionNotification();
+    setActiveCelebration(null); // never carry the last session's celebration into this one
     const [statesMap, loaded] = await Promise.all([
       loadQuestionStates(),
       loadUserProgress(),
@@ -943,7 +962,19 @@ export default function PracticeScreen() {
       lastStudied: new Date().toISOString(),
       dailyQuestionsAnswered: (progress.dailyQuestionsAnswered ?? 0) + results.length,
     };
-    updated.readinessScore = calculateReadiness(updated).score;
+    // Synced practice summary for the pass probability (src/readinessData.ts):
+    // this session's answers, merged with the device's spaced-repetition
+    // state for distinct questions (and any history from before the summary).
+    try {
+      const sr = await loadSRState();
+      updated.practiceStats = mergePracticeStats(
+        addSessionToPracticeStats(progress.practiceStats, results.map(({ question, correct }) => ({ topic: question.topicCategory, correct }))),
+        practiceStatsFromReviews(sr.reviews, topicLookup(allQuestions)),
+      );
+    } catch {
+      updated.practiceStats = addSessionToPracticeStats(progress.practiceStats, results.map(({ question, correct }) => ({ topic: question.topicCategory, correct })));
+    }
+    updated.readinessScore = learnerReadiness(updated).value; // D24: the shared readiness estimate
 
     let xpThisSession = XP_REWARDS.PRACTICE_COMPLETED;
     if (correctCount === SESSION_SIZE) {
@@ -986,7 +1017,16 @@ export default function PracticeScreen() {
       };
     }
 
-    const { newAchievements: unlocked, updatedProgress: final } = checkAchievements(updated);
+    const { newAchievements: unlocked, updatedProgress: achieved } = checkAchievements(updated);
+    // Everything this session reached is one celebration, recorded on the
+    // progress saved just below so it is never shown again (any device).
+    let final = achieved;
+    let celebration: Celebration | null = null;
+    try {
+      const claimed = await claimCelebrations(achieved, { before: progress, achievements: unlocked });
+      final = claimed.progress;
+      celebration = claimed.celebration;
+    } catch {}
     userProgressRef.current = final;
     await saveUserProgress(final);
     await syncProgressToCloud(final);
@@ -1019,32 +1059,36 @@ export default function PracticeScreen() {
       setSessionTutorNudge(null);
     }
 
-    try {
-      const celebEvents = await checkAndTriggerCelebrations(final);
-      if (celebEvents.length > 0) {
-        if (hasStreakMilestone(celebEvents)) reviewTriggerRef.current = 'streak_milestone';
-        setActiveCelebration(celebEvents[0]);
-        setCelebQueue(celebEvents.slice(1));
-      }
-    } catch {}
+    if (celebration) {
+      if (hasStreakMilestone(celebration.events)) reviewTriggerRef.current = 'streak_milestone';
+      setActiveCelebration(celebration);
+    }
   }
 
   function handleCelebDismiss() {
-    const [next, ...rest] = celebQueue;
-    if (next) {
-      setActiveCelebration(next);
-      setCelebQueue(rest);
-    } else {
-      setActiveCelebration(null);
-      const trigger = reviewTriggerRef.current;
-      reviewTriggerRef.current = null;
-      if (trigger) void maybeRequestReview(trigger);
-    }
+    setActiveCelebration(null);
+    const trigger = reviewTriggerRef.current;
+    reviewTriggerRef.current = null;
+    if (trigger) void maybeRequestReview(trigger);
   }
 
   // ── Render ────────────────────────────────────────────────────────────────
 
   if (phase === 'start') {
+    // UX-R item 11: ClearPass 2.0 Practice hub (same modes and handlers; it has its own OfflineBanner).
+    if (uiV2) {
+      return (
+        <PracticeHubV2
+          onStart={() => { setPhase('loading'); void startSession(); }}
+          onBattle={() => void startBattle()}
+          onSpeedRound={() => startSpeedRound()}
+          onWeakSpot={() => void startWeakSpotDrill()}
+          weakSpotCount={weakSpotCount}
+          dueCount={dueCount}
+          allowanceLabel={allowanceLabel}
+        />
+      );
+    }
     return (
       <>
         <OfflineBanner />
@@ -1055,6 +1099,7 @@ export default function PracticeScreen() {
           onWeakSpot={() => void startWeakSpotDrill()}
           weakSpotCount={weakSpotCount}
           dueCount={dueCount}
+          allowanceLabel={allowanceLabel}
         />
       </>
     );
@@ -1071,7 +1116,7 @@ export default function PracticeScreen() {
 
   if (phase === 'dailyLimit') {
     return (
-      <View style={[styles.centered, { backgroundColor: theme.backgroundColor, gap: 16 }]}>
+      <View style={[styles.centered, { backgroundColor: theme.backgroundColor, gap: 16 }]} testID="practice-daily-limit">
         {reminderOffer.visible && <ReminderOffer context="daily_limit" onDone={reminderOffer.hide} />}
         <PaywallPrompt
           reason="daily_limit"
@@ -1080,6 +1125,12 @@ export default function PracticeScreen() {
           onDismiss={() => setPhase('start')}
           dismissLabel="Back"
         />
+        {/* The session that used up the allowance may have earned something:
+            celebrate it here too (it was recorded but never shown, then
+            replayed on another device). */}
+        {activeCelebration && (
+          <CelebrationModal event={activeCelebration.events[0]} also={activeCelebration.also} onDismiss={handleCelebDismiss} />
+        )}
       </View>
     );
   }
@@ -1124,7 +1175,7 @@ export default function PracticeScreen() {
           ) : null}
         />
         {activeCelebration && (
-          <CelebrationModal event={activeCelebration} onDismiss={handleCelebDismiss} />
+          <CelebrationModal event={activeCelebration.events[0]} also={activeCelebration.also} onDismiss={handleCelebDismiss} />
         )}
       </>
     );
@@ -1233,21 +1284,43 @@ export default function PracticeScreen() {
   const answeredCorrectly = isAnswered && selectedIndex === question.correctIndex;
   const progressPct = ((currentIndex + (isAnswered ? 1 : 0)) / questions.length) * 100;
   const topicEmoji = TOPIC_EMOJI[question.topicCategory];
+  const qc = quizColors(theme);
+  // UX-R 3/6: buttons hard-coded to indigo/white reached only 6.3:1 under High
+  // Contrast (target 7:1) and stayed a white card in Dark Mode.
+  const themedButtons = theme.isDark || theme.highContrast;
+  const outlineBtn = themedButtons ? { backgroundColor: qc.card, borderColor: theme.colors.brand.primary } : null;
+  const outlineBtnText = themedButtons ? { color: theme.colors.text.link } : null;
+  const primaryBtn = theme.highContrast ? { backgroundColor: theme.colors.brand.primary } : null;
+  const primaryBtnText = theme.highContrast ? { color: theme.colors.text.onPrimary } : null;
+
+  const nextLabel = currentIndex + 1 >= questions.length || isLastFreeQuestion(userProgressRef.current?.isPro ?? false, dailyCountRef.current) ? 'See Results' : 'Next Question ->';
+  const nextButton = (
+    <TouchableOpacity
+      style={[styles.primaryButton, primaryBtn, uiV2 && styles.primaryButtonFooter]}
+      onPress={handleNext}
+      activeOpacity={0.85}
+      accessibilityRole="button"
+      testID="practice-next"
+    >
+      <Text style={[styles.primaryButtonText, primaryBtnText]}>{nextLabel}</Text>
+    </TouchableOpacity>
+  );
 
   return (
+    <View style={{ flex: 1, backgroundColor: theme.backgroundColor }}>
     <ScrollView style={[styles.scroll, { backgroundColor: theme.backgroundColor }]} contentContainerStyle={styles.content}>
       <View style={styles.progressRow}>
-        <Text style={styles.progressLabel}>
+        <Text style={[styles.progressLabel, { color: qc.progressLabel }]}>
           {'Question '}{currentIndex + 1}{' of '}{questions.length}
         </Text>
-        <Text style={styles.progressPct}>{Math.round(progressPct)}{'%'}</Text>
+        <Text style={[styles.progressPct, { color: qc.progressPct }]}>{Math.round(progressPct)}{'%'}</Text>
       </View>
-      <View style={styles.progressTrack}>
-        <View style={[styles.progressFill, { width: `${progressPct}%` as any }]} />
+      <View style={[styles.progressTrack, { backgroundColor: qc.progressTrack }]}>
+        <View style={[styles.progressFill, { width: `${progressPct}%` as any, backgroundColor: qc.progressFill }]} />
       </View>
 
-      <View style={styles.questionCard}>
-        <View style={styles.topicBadge}>
+      <View style={[styles.questionCard, questionCardColors(theme)]}>
+        <View style={[styles.topicBadge, { backgroundColor: qc.chipBg, borderColor: qc.cardBorder }]}>
           <Text style={styles.topicBadgeEmoji}>{topicEmoji}</Text>
         </View>
         <TouchableOpacity style={styles.bookmarkBtn} onPress={() => void handleToggleBookmark()} activeOpacity={0.7}>
@@ -1258,15 +1331,17 @@ export default function PracticeScreen() {
             style={styles.speakerBtn}
             onPress={() => { const opts = question.options.map((o, i) => `Option ${LABELS[i]}: ${o}`).join('. '); Speech.stop(); Speech.speak(`${question.questionText}. ${opts}`, { language: 'en-GB' }); }}
             activeOpacity={0.75}
+            accessibilityRole="button"
+            accessibilityLabel="Read the question aloud"
           >
-            <Text style={styles.speakerBtnText}>{'[ >> ]'}</Text>
+            <Icon name="volume-high-outline" size={18} color={StyleSheet.flatten(styles.speakerBtnText).color as string} />
           </TouchableOpacity>
         )}
         {question.imageUrl ? (
           <Image source={{ uri: question.imageUrl }} style={styles.questionImage} resizeMode="contain" />
         ) : questionNeedsImage(question) ? (
           <View style={styles.imageMissing}>
-            <Text style={styles.imageMissingText}>📷  Image coming soon</Text>
+            <Text style={[styles.imageMissingText, { color: quizColors(theme).mutedText }]}>📷  Image coming soon</Text>
           </View>
         ) : null}
         <Text
@@ -1300,20 +1375,22 @@ export default function PracticeScreen() {
         <View
           style={[
             styles.explanation,
-            answeredCorrectly ? styles.explanationGreen : styles.explanationRed,
+            answeredCorrectly
+              ? { backgroundColor: qc.successBg, borderLeftColor: qc.successAccent }
+              : { backgroundColor: qc.errorBg, borderLeftColor: qc.errorAccent },
           ]}
         >
           <Text
             style={[
               styles.explanationTitle,
-              answeredCorrectly ? styles.explanationTitleGreen : styles.explanationTitleRed,
+              { color: answeredCorrectly ? qc.successTitle : qc.errorTitle },
             ]}
           >
             {answeredCorrectly ? 'Correct!' : 'Incorrect'}
           </Text>
           <LinkedExplanation
             text={question.explanation}
-            bodyStyle={answeredCorrectly ? styles.explanationBodyGreen : styles.explanationBodyRed}
+            bodyStyle={{ color: answeredCorrectly ? qc.successBody : qc.errorBody }}
           />
         </View>
       )}
@@ -1351,7 +1428,7 @@ export default function PracticeScreen() {
                   : "You've used all 10 free explanations. Upgrade to Pro to get more."}
               </Text>
               {!aiRateLimited.isPro && (
-                <TouchableOpacity style={styles.aiSignInBtn} onPress={() => router.push('/paywall')} activeOpacity={0.85}>
+                <TouchableOpacity style={styles.aiSignInBtn} onPress={() => router.push(paywallHref('ai', '/(tabs)/practice') as never)} activeOpacity={0.85}>
                   <Text style={styles.aiSignInBtnText}>{'Upgrade'}</Text>
                 </TouchableOpacity>
               )}
@@ -1373,11 +1450,13 @@ export default function PracticeScreen() {
             </View>
           ) : (
             <TouchableOpacity
-              style={styles.explainButton}
+              // UX-R 3/6: the light look is kept; Dark Mode and High Contrast
+              // use theme tokens (was indigo on emerald tint: 5.5:1, below 7:1).
+              style={[styles.explainButton, (theme.isDark || theme.highContrast) && { backgroundColor: qc.card, borderColor: theme.colors.border.strong, borderWidth: theme.highContrast ? theme.strokes.hairline : 1 }]}
               onPress={handleExplain}
               activeOpacity={0.85}
             >
-              <Text style={styles.explainButtonText}>Explain this answer</Text>
+              <Text style={[styles.explainButtonText, (theme.isDark || theme.highContrast) && { color: theme.colors.text.link }]}>Explain this answer</Text>
             </TouchableOpacity>
           )}
         </>
@@ -1385,7 +1464,7 @@ export default function PracticeScreen() {
 
       {isAnswered && (
         <TouchableOpacity
-          style={styles.tutorButton}
+          style={[styles.tutorButton, outlineBtn]}
           onPress={() => router.push({
             pathname: '/(tabs)/tutor',
             params: {
@@ -1398,18 +1477,21 @@ export default function PracticeScreen() {
           })}
           activeOpacity={0.85}
         >
-          <Text style={styles.tutorButtonText}>{'Ask Pip 🦔'}</Text>
+          <Text style={[styles.tutorButtonText, outlineBtnText]}>{'Ask Pip 🦔'}</Text>
         </TouchableOpacity>
       )}
 
-      {isAnswered && (
-        <TouchableOpacity style={styles.primaryButton} onPress={handleNext} activeOpacity={0.85}>
-          <Text style={styles.primaryButtonText}>
-            {currentIndex + 1 >= questions.length ? 'See Results' : 'Next Question ->'}
-          </Text>
-        </TouchableOpacity>
-      )}
+      {/* Flag off: Next stays at the end of the content, unchanged. */}
+      {isAnswered && !uiV2 && nextButton}
     </ScrollView>
+    {/* UX-R item 12 (ui_v2): once answered, Next is pinned below the content, so long
+        questions, explanations and small screens never hide it. */}
+    {isAnswered && uiV2 && (
+      <View style={[styles.nextFooter, { backgroundColor: theme.backgroundColor, borderTopColor: theme.borderColor, borderTopWidth: theme.highContrast ? theme.strokes.hairline : StyleSheet.hairlineWidth }]} testID="practice-next-footer">
+        {nextButton}
+      </View>
+    )}
+    </View>
   );
 }
 
@@ -1418,6 +1500,7 @@ export default function PracticeScreen() {
 const RULE_PATTERN = /(?:Highway Code )?Rule (\d+)/g;
 
 function LinkedExplanation({ text, bodyStyle }: { text: string; bodyStyle: object }) {
+  const theme = useTheme();
   const segments: { text: string; ruleNumber?: number }[] = [];
   let last = 0;
   let match: RegExpExecArray | null;
@@ -1435,7 +1518,7 @@ function LinkedExplanation({ text, bodyStyle }: { text: string; bodyStyle: objec
         seg.ruleNumber ? (
           <Text
             key={i}
-            style={styles.ruleLink}
+            style={[styles.ruleLink, { color: theme.colors.text.link }]}
             onPress={() =>
               router.push({
                 pathname: '/(tabs)/highwaycode',
@@ -1462,6 +1545,7 @@ function StartView({
   onWeakSpot,
   weakSpotCount,
   dueCount,
+  allowanceLabel,
 }: {
   onStart: () => void;
   onBattle: () => void;
@@ -1469,60 +1553,90 @@ function StartView({
   onWeakSpot: () => void;
   weakSpotCount: number;
   dueCount: number;
+  /** Free plan: "N of 10 free questions left today", shown before starting. Null for Pro. */
+  allowanceLabel?: string | null;
 }) {
   const theme = useTheme();
   const hasWeakSpots = weakSpotCount >= 5;
+  // UX-R 3/6/11 (flag off): this screen was never themed. Red/amber titles were
+  // 3.8:1 / 2.1:1 on white, the locked Weak Spots card faded its text to 1.2-2.7:1
+  // with opacity, and Dark Mode kept white cards. Plain light keeps its look with
+  // AA-safe title colours; Dark Mode / High Contrast use theme tokens.
+  const plainLight = !theme.isDark && !theme.highContrast;
+  const sv = {
+    card: { backgroundColor: plainLight ? Colors.cardWhite : theme.cardColor },
+    muted: { color: plainLight ? '#6B7280' : theme.subTextColor },
+    red: plainLight ? '#B91C1C' : theme.colors.status.error,
+    amber: plainLight ? '#B45309' : theme.colors.status.warning,
+    disabledTitle: plainLight ? '#4B5563' : theme.subTextColor,
+    hcBorder: theme.highContrast ? { borderColor: theme.borderColor, borderWidth: theme.strokes.hairline } : null,
+  };
   return (
     <ScrollView style={[styles.scroll, { backgroundColor: theme.backgroundColor }]} contentContainerStyle={styles.startContent}>
       <Text style={[styles.startTitle, { color: theme.textColor }]}>Practice Mode</Text>
-      <Text style={styles.startSub}>
+      <Text style={[styles.startSub, sv.muted]}>
         Adaptive questions based on your progress
       </Text>
 
-      <TouchableOpacity style={styles.primaryButton} onPress={onStart} activeOpacity={0.85}>
-        <Text style={styles.primaryButtonText}>Start Practice</Text>
+      <TouchableOpacity style={[styles.primaryButton, theme.highContrast && { backgroundColor: theme.colors.brand.primary }]} onPress={onStart} activeOpacity={0.85} testID="practice-start">
+        <Text style={[styles.primaryButtonText, theme.highContrast && { color: theme.colors.text.onPrimary }]}>Start Practice</Text>
         {dueCount > 0 && (
           <Text style={styles.dueBadge}>{dueCount}{' question'}{dueCount === 1 ? '' : 's'}{' due today'}</Text>
         )}
       </TouchableOpacity>
+      {allowanceLabel ? (
+        <Text style={[styles.allowanceText, { color: theme.subTextColor }]} testID="practice-allowance">
+          {allowanceLabel.startsWith('0 ') ? `Locked: ${allowanceLabel}. Pro is unlimited.` : allowanceLabel}
+        </Text>
+      ) : null}
 
-      <Text style={styles.startOr}>{'- or -'}</Text>
+      <Text style={[styles.startOr, sv.muted]}>{'- or -'}</Text>
 
       <TouchableOpacity
-        style={[styles.weakSpotButton, !hasWeakSpots && styles.weakSpotButtonDisabled]}
+        style={[styles.weakSpotButton, sv.card, !hasWeakSpots && styles.weakSpotButtonDisabled, sv.hcBorder]}
         onPress={hasWeakSpots ? onWeakSpot : undefined}
         activeOpacity={hasWeakSpots ? 0.85 : 1}
+        testID="practice-mode-weak-spots"
       >
-        <Text style={[styles.weakSpotButtonTitle, !hasWeakSpots && { color: Colors.subtleText }]}>
-          {'[!] Weak Spots'}
-          {hasWeakSpots ? ` (${weakSpotCount})` : ''}
-        </Text>
-        <Text style={styles.weakSpotButtonSubtitle}>
+        <View style={styles.modeTitleRow}>
+          <Icon name={hasWeakSpots ? 'alert-circle-outline' : 'lock-closed-outline'} size={20} color={hasWeakSpots ? sv.amber : sv.disabledTitle} />
+          <Text style={[styles.weakSpotButtonTitle, styles.modeTitleText, { color: hasWeakSpots ? sv.amber : sv.disabledTitle }]}>
+            {'Weak Spots'}
+            {hasWeakSpots ? ` (${weakSpotCount})` : ''}
+          </Text>
+        </View>
+        <Text style={[styles.weakSpotButtonSubtitle, sv.muted]}>
           {hasWeakSpots
             ? 'Questions you keep getting wrong - drill until cleared'
             : 'Keep practising -- we will identify your weak spots after a few sessions'}
         </Text>
         {hasWeakSpots && (
-          <Text style={styles.weakSpotButtonSub}>{'15 XP per weak spot cleared'}</Text>
+          <Text style={[styles.weakSpotButtonSub, sv.muted]}>{'15 XP per weak spot cleared'}</Text>
         )}
       </TouchableOpacity>
 
-      <Text style={styles.startOr}>{'- or -'}</Text>
+      <Text style={[styles.startOr, sv.muted]}>{'- or -'}</Text>
 
-      <TouchableOpacity style={styles.speedButton} onPress={onSpeedRound} activeOpacity={0.85}>
-        <Text style={styles.speedButtonTitle}>{'[>] Speed Round'}</Text>
-        <Text style={styles.speedButtonSubtitle}>10 questions, 90-second countdown</Text>
-        <Text style={styles.speedButtonSub}>
+      <TouchableOpacity style={[styles.speedButton, sv.card, sv.hcBorder]} onPress={onSpeedRound} activeOpacity={0.85} testID="practice-mode-speed-round">
+        <View style={styles.modeTitleRow}>
+          <Icon name="timer-outline" size={20} color={sv.red} />
+          <Text style={[styles.speedButtonTitle, styles.modeTitleText, { color: sv.red }]}>{'Speed Round'}</Text>
+        </View>
+        <Text style={[styles.speedButtonSubtitle, sv.muted]}>10 questions, 90-second countdown</Text>
+        <Text style={[styles.speedButtonSub, sv.muted]}>
           {'5 XP per correct answer + 10 XP bonus if you finish all 10 under 60s'}
         </Text>
       </TouchableOpacity>
 
-      <Text style={styles.startOr}>{'- or -'}</Text>
+      <Text style={[styles.startOr, sv.muted]}>{'- or -'}</Text>
 
-      <TouchableOpacity style={styles.battleButton} onPress={onBattle} activeOpacity={0.85}>
-        <Text style={styles.battleButtonTitle}>{'[x] Battle Mode'}</Text>
-        <Text style={styles.battleButtonSubtitle}>Race through your 3 weakest topics</Text>
-        <Text style={styles.battleButtonSub}>
+      <TouchableOpacity style={[styles.battleButton, sv.card, sv.hcBorder]} onPress={onBattle} activeOpacity={0.85} testID="practice-mode-battle">
+        <View style={styles.modeTitleRow}>
+          <Icon name="flash-outline" size={20} color={sv.red} />
+          <Text style={[styles.battleButtonTitle, styles.modeTitleText, { color: sv.red }]}>{'Battle Mode'}</Text>
+        </View>
+        <Text style={[styles.battleButtonSubtitle, sv.muted]}>Race through your 3 weakest topics</Text>
+        <Text style={[styles.battleButtonSub, sv.muted]}>
           Build combos for bonus points - how high can you score?
         </Text>
       </TouchableOpacity>
@@ -1583,6 +1697,16 @@ function ResultsScreen({
   const pct = total > 0 ? Math.round((correct / total) * 100) : 0;
   const cfg = resultConfig(pct);
   const theme = useTheme();
+  // UX-R 3/6 with item 4: the limit card follows Dark Mode / High Contrast (light look unchanged).
+  const limitTheme = theme.isDark || theme.highContrast
+    ? {
+        card: { backgroundColor: theme.colors.bg.brandSubtle, borderColor: theme.colors.brand.primary },
+        title: { color: theme.colors.text.primary },
+        body: { color: theme.colors.text.secondary },
+        btn: { backgroundColor: theme.colors.brand.primary },
+        btnText: { color: theme.colors.text.onPrimary },
+      }
+    : null;
   const topicSet = new Set(results.map((r) => r.question.topicCategory));
   const dominantTopic = topicSet.size === 1 ? TOPIC_LABELS[Array.from(topicSet)[0] as TopicCategory] : undefined;
 
@@ -1737,6 +1861,7 @@ function ResultsScreen({
         <Text style={styles.shareLinkText}>{'Share Result'}</Text>
       </TouchableOpacity>
 
+
       {/* Next-step recommendation */}
       {pct >= 75 ? (
         <>
@@ -1843,12 +1968,12 @@ function BattleView({
         ))}
       </View>
 
-      <View style={styles.questionCard}>
+      <View style={[styles.questionCard, questionCardColors(theme)]}>
         {question.imageUrl ? (
           <Image source={{ uri: question.imageUrl }} style={styles.questionImage} resizeMode="contain" />
         ) : questionNeedsImage(question) ? (
           <View style={styles.imageMissing}>
-            <Text style={styles.imageMissingText}>📷  Image coming soon</Text>
+            <Text style={[styles.imageMissingText, { color: quizColors(theme).mutedText }]}>📷  Image coming soon</Text>
           </View>
         ) : null}
         <Text style={[styles.questionText, { fontSize: theme.fontSize(17), fontFamily: theme.fontFamily, letterSpacing: theme.letterSpacing, lineHeight: theme.lineHeight(26), color: theme.textColor }]}>{question.questionText}</Text>
@@ -2043,12 +2168,12 @@ function WeakSpotView({
         <View style={[styles.weakBarFill, { width: `${clearPct}%` as any }]} />
       </View>
 
-      <View style={[styles.questionCard, { backgroundColor: theme.cardColor }]}>
+      <View style={[styles.questionCard, questionCardColors(theme)]}>
         {question.imageUrl ? (
           <Image source={{ uri: question.imageUrl }} style={styles.questionImage} resizeMode="contain" />
         ) : questionNeedsImage(question) ? (
           <View style={styles.imageMissing}>
-            <Text style={styles.imageMissingText}>📷  Image coming soon</Text>
+            <Text style={[styles.imageMissingText, { color: quizColors(theme).mutedText }]}>📷  Image coming soon</Text>
           </View>
         ) : null}
         <Text style={[styles.questionText, { fontSize: theme.fontSize(17), fontFamily: theme.fontFamily, letterSpacing: theme.letterSpacing, lineHeight: theme.lineHeight(26), color: theme.textColor }]}>
@@ -2058,7 +2183,10 @@ function WeakSpotView({
 
       {showCleared && (
         <View style={styles.weakClearedBanner}>
-          <Text style={styles.weakClearedText}>{'[v] Cleared!'}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Icon name="checkmark-circle" size={24} color={StyleSheet.flatten(styles.weakClearedText).color as string} />
+            <Text style={styles.weakClearedText}>{'Cleared!'}</Text>
+          </View>
         </View>
       )}
 
@@ -2212,12 +2340,12 @@ function SpeedRoundView({
         <View style={[styles.speedTimerFill, { width: `${(timeLeft / 90) * 100}%` as any, backgroundColor: timerColor }]} />
       </View>
 
-      <View style={styles.questionCard}>
+      <View style={[styles.questionCard, questionCardColors(theme)]}>
         {question.imageUrl ? (
           <Image source={{ uri: question.imageUrl }} style={styles.questionImage} resizeMode="contain" />
         ) : questionNeedsImage(question) ? (
           <View style={styles.imageMissing}>
-            <Text style={styles.imageMissingText}>📷  Image coming soon</Text>
+            <Text style={[styles.imageMissingText, { color: quizColors(theme).mutedText }]}>📷  Image coming soon</Text>
           </View>
         ) : null}
         <Text style={[styles.questionText, { fontSize: theme.fontSize(17), fontFamily: theme.fontFamily, letterSpacing: theme.letterSpacing, lineHeight: theme.lineHeight(26), color: theme.textColor }]}>
@@ -2283,7 +2411,10 @@ function SpeedRoundResultsView({
         </View>
         {speedBonus && (
           <View style={styles.speedBonusTag}>
-            <Text style={styles.speedBonusText}>{'[*] Speed Bonus! +10 XP'}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Icon name="star" size={14} color={StyleSheet.flatten(styles.speedBonusText).color as string} />
+              <Text style={styles.speedBonusText}>{'Speed Bonus! +10 XP'}</Text>
+            </View>
           </View>
         )}
         {xpGained > 0 && (
@@ -2456,7 +2587,9 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   primaryButtonText: { color: Colors.cardWhite, fontSize: 16, fontWeight: '700' },
-  dueBadge: { color: 'rgba(255,255,255,0.75)', fontSize: 12, fontWeight: '500', marginTop: 4 },
+  nextFooter: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 12, width: '100%', maxWidth: 720, alignSelf: 'center' },
+  primaryButtonFooter: { marginTop: 0, marginBottom: 0, minHeight: 48, justifyContent: 'center' },
+  dueBadge: { color: '#FFFFFF', fontSize: 12, fontWeight: '600', marginTop: 4 },
   outlineButton: {
     backgroundColor: Colors.cardWhite,
     borderRadius: 14,
@@ -2749,6 +2882,13 @@ const styles = StyleSheet.create({
   limitBackBtn: { paddingVertical: 8 },
   limitNotice: { alignItems: 'center', gap: 16, marginBottom: 20 },
   limitBackText: { color: Colors.mutedText, fontSize: 14, fontWeight: '600' },
+  allowanceText: { fontSize: 13, fontWeight: '600', textAlign: 'center', marginTop: -4 },
+  // Daily limit reached, shown after the results (fixed colours: readable on light and dark backgrounds)
+  limitCard: { backgroundColor: '#EEF2FF', borderRadius: 16, borderWidth: 1.5, borderColor: '#4F46E5', padding: 18, gap: 8, marginBottom: 16 },
+  limitCardTitle: { fontSize: 17, fontWeight: '800', color: '#111827' },
+  limitCardBody: { fontSize: 14, lineHeight: 20, color: '#374151' },
+  limitCardBtn: { backgroundColor: '#4F46E5', borderRadius: 12, paddingVertical: 12, paddingHorizontal: 16, alignItems: 'center', minHeight: 44, justifyContent: 'center', marginTop: 4 },
+  limitCardBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
 
   // Weak Spot Drill
   weakSpotButton: {
@@ -2758,7 +2898,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.amber,
   },
-  weakSpotButtonDisabled: { borderColor: Colors.border, opacity: 0.7 },
+  // No opacity: locked text must stay readable (UX-R 3/11); the lock icon marks it.
+  weakSpotButtonDisabled: { borderColor: Colors.border, borderStyle: 'dashed' },
+  // UX-R 5/11: mode titles carry a real icon (were [!] [>] [x] placeholders).
+  modeTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 },
+  modeTitleText: { marginBottom: 0 },
   weakSpotButtonTitle:    { fontSize: 18, fontWeight: '800', color: Colors.amber, marginBottom: 4 },
   weakSpotButtonSubtitle: { fontSize: 13, fontWeight: '600', color: Colors.mutedText, marginBottom: 6 },
   weakSpotButtonSub:      { fontSize: 12, color: Colors.mutedText, lineHeight: 18 },

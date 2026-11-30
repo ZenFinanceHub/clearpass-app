@@ -3,6 +3,7 @@ import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'rea
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors } from '@/src/constants/theme';
+import { Icon } from '@/src/ui/Icon';
 import { getProxyUrl } from '@/src/proxyUrl';
 
 export default function ConfirmParentScreen() {
@@ -45,7 +46,7 @@ export default function ConfirmParentScreen() {
       {status === 'success' && (
         <>
           <View style={styles.iconWrap}>
-            <Text style={styles.icon}>{'[OK]'}</Text>
+            <Icon name="checkmark" size={28} color={Colors.indigo} />
           </View>
           <Text style={styles.title}>{'Confirmed!'}</Text>
           <Text style={styles.body}>
@@ -60,7 +61,7 @@ export default function ConfirmParentScreen() {
       {status === 'error' && (
         <>
           <View style={[styles.iconWrap, styles.iconWrapError]}>
-            <Text style={[styles.icon, styles.iconError]}>{'[!]'}</Text>
+            <Icon name="alert" size={28} color="#EF4444" />
           </View>
           <Text style={styles.title}>{'Confirmation failed'}</Text>
           <Text style={styles.body}>{message || 'Something went wrong. Please try again.'}</Text>
@@ -93,8 +94,6 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   iconWrapError: { backgroundColor: '#FEF2F2', borderColor: '#EF4444' },
-  icon: { fontSize: 22, fontWeight: '900', color: Colors.indigo },
-  iconError: { color: '#EF4444' },
   title: { fontSize: 26, fontWeight: '800', color: '#111827', textAlign: 'center' },
   body: { fontSize: 15, color: '#6B7280', textAlign: 'center', lineHeight: 22, maxWidth: 320 },
   loadingText: { fontSize: 15, color: '#6B7280', marginTop: 12 },

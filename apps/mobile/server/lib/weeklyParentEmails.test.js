@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { requireCronAuth } = require('./cronAuth');
 const { createWeeklyParentEmailsHandler } = require('./weeklyParentEmails');
+const { readinessEstimate } = require('./readinessEstimate');
 
 // Minimal Express-shaped response stand-in.
 function createRes() {
@@ -110,7 +111,10 @@ test('weekly parent emails: correct secret -> 200, emails the confirmed subscrib
   assert.equal(sent.length, 1);
   assert.equal(sent[0].to, 'parent@example.test');
   assert.equal(sent[0].subject, 'ClearPass weekly update for Sam');
-  assert.match(sent[0].html, /72%/);
+  // D24: the email shows the shared estimate, not the stored (possibly retired-formula) score.
+  const fixture = { readinessScore: 72, totalQuestionsAnswered: 400, studyStreakDays: 5, mockTestHistory: [{ score: 44 }] };
+  assert.match(sent[0].html, new RegExp(`${readinessEstimate(fixture).value}%`));
+  assert.doesNotMatch(sent[0].html, />72%</);
   assert.match(sent[0].html, /44 \/ 50/);
 });
 

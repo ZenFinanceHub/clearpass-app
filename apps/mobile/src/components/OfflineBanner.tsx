@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { Animated, StyleSheet, Text, View } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import { Colors } from '@/src/constants/theme';
+import { Icon } from '@/src/ui/Icon';
 
 const BANNER_H = 38;
 
@@ -30,7 +31,7 @@ export function OfflineBanner() {
   return (
     <Animated.View style={[styles.wrapper, { height: heightAnim }]}>
       <View style={styles.banner}>
-        <Text style={styles.icon}>{'[~]'}</Text>
+        <Icon name="cloud-offline-outline" size={14} color="rgba(255,255,255,0.85)" />
         <Text style={styles.text} numberOfLines={1}>
           {"You're offline — using cached content"}
         </Text>

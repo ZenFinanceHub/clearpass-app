@@ -5,7 +5,7 @@
  *
  * It turns state the app ALREADY computes into what Home shows. It never
  * calculates readiness: the caller passes `readinessScore`
- * (calculateReadiness(progress).score) and `passProbability`
+ * (learnerReadiness(progress).value, the shared estimate: D24) and `passProbability`
  * (computeAndSavePassProbability) exactly as today's Home does, and the
  * roadmap value is the same `passProbability ?? readinessScore` the
  * current Home feeds to RoadmapPath.
@@ -26,6 +26,7 @@
 import { copy, PRO_BENEFITS, topicName } from './homeCopy.ts';
 import { formatTestDateTime } from '../scheduledMocks.ts';
 import { QOTD_XP } from '../qotd.ts';
+import { greetingTitle } from '../displayName.ts';
 
 export type HomePlatform = 'ios' | 'android' | 'web';
 /** Existing Pip artwork poses (apps/mobile/assets/pip). No others exist. */
@@ -55,7 +56,7 @@ export interface HomeInputs {
   error?: boolean;
   displayName: string | null;
   progress: HomeProgress | null;
-  /** calculateReadiness(progress).score — consumed, never recomputed. */
+  /** learnerReadiness(progress).value (D24): the fallback until passProbability loads. Consumed, never recomputed. */
   readinessScore: number;
   /** Existing pass probability (0–100) or null while not yet computed. */
   passProbability: number | null;
@@ -271,7 +272,8 @@ export function buildHomeViewModel(input: HomeInputs): HomeViewModel {
 
   // Greeting
   const greeting = {
-    title: copy.greeting.title(input.displayName),
+    // Empty, email-like or placeholder names get "Hi there" (UX-R item 14).
+    title: greetingTitle(input.displayName),
     subtitle: state === 'loading' ? copy.greeting.loading
       : state === 'error' ? copy.greeting.error
       : state === 'new' ? copy.greeting.new

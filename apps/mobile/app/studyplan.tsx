@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
+import { paywallHref } from '@/src/paywallNav';
 import { loadUserProgress, createFreshUserProgress, saveUserProgress } from '@/src/storage';
 import {
   generateStudyPlan,
@@ -37,7 +38,7 @@ const TASK_ICONS: Record<StudyTaskType, string> = {
   highway_code: '📖',
   road_signs:   '🚦',
   rest:         '😴',
-  weakspots:    '[!]',
+  weakspots:    '💪',
   revision:     '📚',
 };
 
@@ -372,7 +373,7 @@ export default function StudyPlanScreen() {
                   : "You've used all 10 free study plan generations. Upgrade to Pro to generate more."}
               </Text>
               {!rateLimited.isPro && (
-                <TouchableOpacity style={styles.errorCardBtn} onPress={() => router.push('/paywall')} activeOpacity={0.85}>
+                <TouchableOpacity style={styles.errorCardBtn} onPress={() => router.push(paywallHref('ai', '/studyplan') as never)} activeOpacity={0.85}>
                   <Text style={styles.errorCardBtnText}>{'Upgrade'}</Text>
                 </TouchableOpacity>
               )}
@@ -438,7 +439,7 @@ export default function StudyPlanScreen() {
                   : "You've used all 10 free study plan generations. Upgrade to Pro to generate more."}
               </Text>
               {!rateLimited.isPro && (
-                <TouchableOpacity style={styles.errorCardBtn} onPress={() => router.push('/paywall')} activeOpacity={0.85}>
+                <TouchableOpacity style={styles.errorCardBtn} onPress={() => router.push(paywallHref('ai', '/studyplan') as never)} activeOpacity={0.85}>
                   <Text style={styles.errorCardBtnText}>{'Upgrade'}</Text>
                 </TouchableOpacity>
               )}

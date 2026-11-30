@@ -107,6 +107,16 @@ export const TESTS_HUB: readonly HubEntry[] = [
   { id: 'hazard', title: 'Hazard perception', subtitle: 'Spot developing hazards in video clips', route: '/(tabs)/hazard', icon: 'play-circle-outline', nativeOnly: true },
 ];
 
+/**
+ * UX-R item 16, option 1 (approved 2026-11-26): Test Day Mode on the Tests
+ * hub, below the mocks. A stack screen (no tab), so it is not in TESTS_HUB,
+ * whose rows all land on the Tests tab. The subtitle is personalised within
+ * seven days of the test (testDaySubtitle in src/scheduledMocks.ts).
+ */
+export const TEST_DAY_ENTRY: HubEntry = {
+  id: 'test-day', title: 'Test Day Mode', subtitle: 'Checklist, calm breathing and last-minute tips', route: '/testday', icon: 'flag-outline',
+};
+
 export const PROGRESS_LINKS: readonly HubEntry[] = [
   { id: 'leaderboard', title: 'Leaderboards', subtitle: 'See how you rank', route: '/(tabs)/leaderboard', icon: 'trophy-outline' },
   { id: 'challenge', title: 'Challenge a friend', subtitle: 'Head-to-head quiz', route: '/challenge', icon: 'people-outline' },
@@ -156,6 +166,7 @@ export const MAPPED_ROUTES: readonly MappedRoute[] = [
   { path: '/(tabs)/leaderboard', tab: 'progress', expect: 'renders' },
   { path: '/leaderboard', tab: null, expect: 'renders', note: 'alias' },
   { path: '/(tabs)/settings', tab: 'profile', expect: 'renders', note: 'renders Profile under ui_v2' },
+  { path: '/profile', tab: 'profile', expect: 'renders', note: 'redirect: opens the Profile tab (Settings with ui_v2 off)' },
   { path: '/paywall', tab: null, expect: 'public', note: 'apps/web/index.html' },
   { path: '/payment-success', tab: null, expect: 'public', note: 'Stripe redirect (proxy.js)' },
   { path: '/linked-instructors', tab: null, expect: 'renders' },
@@ -230,12 +241,21 @@ export const LEGACY_ROUTE_TAB: Record<string, LegacyTab | null> = {
   tests: null,
 };
 
+/**
+ * Top-level route files that only redirect (app/<file>.tsx renders a
+ * <Redirect>), mapped to where they send the learner. Same both flag states.
+ */
+export const REDIRECT_ROUTES: Readonly<Record<string, string>> = {
+  // A common guess for the Profile tab, whose file is (tabs)/settings.
+  profile: '/(tabs)/settings',
+};
+
 export interface RouteLanding {
   /** The app/ route file that renders. */
   file: string;
   /** Highlighted tab: a V2Tab with ui_v2 on, a LegacyTab with it off; null outside the tab bar. */
   tab: V2Tab | LegacyTab | null;
-  /** Set when the route redirects (flag-off /(tabs)/tests -> /home). */
+  /** Set when the route redirects (flag-off /(tabs)/tests -> /home, /profile -> /settings). */
   redirectTo: string | null;
 }
 
@@ -247,6 +267,11 @@ export interface RouteLanding {
 export function routeLanding(path: string, files: ReadonlySet<string>, uiV2: boolean): RouteLanding | null {
   const file = resolveRouteFile(path, files);
   if (!file) return null;
+  const redirect = REDIRECT_ROUTES[file];
+  if (redirect) {
+    const target = routeLanding(redirect, files, uiV2);
+    return target && { ...target, redirectTo: target.redirectTo ?? `/${target.file.replace(/^\(tabs\)\//, '')}` };
+  }
   if (!file.startsWith('(tabs)/')) return { file, tab: null, redirectTo: null };
   const name = file.slice('(tabs)/'.length);
   if (!uiV2 && name === 'tests') return { file: '(tabs)/home', tab: 'home', redirectTo: '/home' };

@@ -112,6 +112,7 @@ export async function signInAs(
   network: NetworkHarness,
   account: SyntheticAccount = {},
 ): Promise<FakeUser> {
+  network.assertStubbedBackend('signInAs (synthetic session)');
   const id = account.id ?? '00000000-0000-4000-8000-00000000e2e0';
   const email = account.email ?? 'learner@e2e.invalid';
   const now = Math.floor(Date.now() / 1000);

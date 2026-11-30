@@ -1,5 +1,7 @@
 import { test, expect, clientNavigate } from './support';
 
+const ddmmyyyy = (d: Date) => `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+
 // ─────────────────────────────────────────────────────────────────
 // /landing
 // ─────────────────────────────────────────────────────────────────
@@ -78,19 +80,29 @@ test.describe('/onboarding', () => {
     await expect(page.getByText(/valid date/i)).toBeVisible();
   });
 
-  // app/onboarding.tsx parseDdMmYyyy only checks the format, so a past date
-  // is accepted and the learner is sent to sign-up. Pre-existing app
-  // behaviour (also on production), outside P0-1's scope.
-  test.fixme('past date shows validation error', async ({ page }) => {
+  // D25 (2026-11-26): onboarding uses the same validation as /auth/testdate
+  // (src/testDateRules.ts). Was test.fixme: past dates used to be accepted.
+  test('past date shows validation error and stays on onboarding', async ({ page }) => {
     for (let i = 0; i < 3; i++) await page.getByText('Next', { exact: true }).click();
-    await page.getByPlaceholder('DD/MM/YYYY').fill('01/01/2020');
+    const y = new Date(); y.setDate(y.getDate() - 1);
+    await page.getByPlaceholder('DD/MM/YYYY').fill(ddmmyyyy(y));
     await page.getByText(/^let.s go$/i).click();
-    await expect(page.getByText(/valid date/i)).toBeVisible();
+    await expect(page.getByText(/That date has passed/)).toBeVisible();
+    await expect(page.getByText(/Skip for now"/)).toBeVisible();
+    await expect(page).toHaveURL(/\/onboarding$/);
+  });
+
+  test("today's date is accepted and leaves onboarding", async ({ page }) => {
+    for (let i = 0; i < 3; i++) await page.getByText('Next', { exact: true }).click();
+    await page.getByPlaceholder('DD/MM/YYYY').fill(ddmmyyyy(new Date()));
+    await page.getByText(/^let.s go$/i).click();
+    await expect(page).not.toHaveURL(/\/onboarding$/);
   });
 
   test("valid future date accepts and leaves onboarding", async ({ page }) => {
     for (let i = 0; i < 3; i++) await page.getByText('Next', { exact: true }).click();
-    await page.getByPlaceholder('DD/MM/YYYY').fill('15/12/2026');
+    const d = new Date(); d.setDate(d.getDate() + 20);
+    await page.getByPlaceholder('DD/MM/YYYY').fill(ddmmyyyy(d));
     await page.getByText(/^let.s go$/i).click();
     await expect(page).not.toHaveURL(/\/onboarding$/);
   });

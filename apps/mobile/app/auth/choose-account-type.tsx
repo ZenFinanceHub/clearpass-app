@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   StyleSheet,
@@ -9,7 +9,7 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { supabase } from '@/src/supabase';
-import { Colors } from '@/src/constants/theme';
+import { useOnboardingTheme, type OnboardingTheme } from '@/src/design/useOnboardingTheme';
 import { generateInstructorCode, generateReferralCode } from '@/src/accountCodes';
 import { logFunnelEvent } from '@/src/funnel';
 
@@ -24,6 +24,7 @@ async function tryInsertProfile(payload: Record<string, string>): Promise<boolea
 }
 
 export default function ChooseAccountTypeScreen() {
+  const styles = useStyles(false);
   const [checking, setChecking] = useState(true);
   const [saving, setSaving]     = useState<AccountType | null>(null);
   const [error, setError]       = useState('');
@@ -120,7 +121,7 @@ export default function ChooseAccountTypeScreen() {
   if (checking) {
     return (
       <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color={Colors.indigo} />
+        <ActivityIndicator size="large" color={styles.spinner.color} />
       </View>
     );
   }
@@ -139,7 +140,7 @@ export default function ChooseAccountTypeScreen() {
         activeOpacity={0.85}
       >
         {saving === 'learner'
-          ? <ActivityIndicator color={Colors.indigo} />
+          ? <ActivityIndicator color={styles.spinner.color} />
           : (
               <>
                 <Text style={styles.cardEmoji}>{'🎓'}</Text>
@@ -156,7 +157,7 @@ export default function ChooseAccountTypeScreen() {
         activeOpacity={0.85}
       >
         {saving === 'instructor'
-          ? <ActivityIndicator color={Colors.indigo} />
+          ? <ActivityIndicator color={styles.spinner.color} />
           : (
               <>
                 <Text style={styles.cardEmoji}>{'🚗'}</Text>
@@ -169,19 +170,29 @@ export default function ChooseAccountTypeScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F7F8FA', paddingHorizontal: 28, paddingTop: 100, gap: 16 },
-  loadingContainer: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F7F8FA' },
 
-  logo: { fontSize: 28, fontWeight: '900', color: Colors.indigo, letterSpacing: 2, marginBottom: 4, textAlign: 'center' },
-  title: { fontSize: 20, fontWeight: '800', color: '#111827', textAlign: 'center', marginBottom: 16 },
+/** UX-R item 10: one onboarding theme (Dark Mode, High Contrast, Cream, Large Text, Dyslexia Font). */
+function useStyles(legacyDarkScreen: boolean) {
+  const t = useOnboardingTheme(legacyDarkScreen);
+  return useMemo(() => makeStyles(t), [t]);
+}
 
-  errorText: { fontSize: 13, color: '#EF4444', textAlign: 'center', marginBottom: 4 },
+function makeStyles({ p, fs, fontFamily, letterSpacing, hairline }: OnboardingTheme) {
+  const f = { fontFamily, letterSpacing };
+  return StyleSheet.create({
+  spinner: { color: p.brand },
+  container: { flex: 1, backgroundColor: p.bg, paddingHorizontal: 28, paddingTop: 100, gap: 16 },
+  loadingContainer: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: p.bg },
+
+  logo: { fontSize: fs(28), fontWeight: '900', color: p.brand, letterSpacing: 2, marginBottom: 4, textAlign: 'center', fontFamily },
+  title: { ...f, fontSize: fs(20), fontWeight: '800', color: p.text, textAlign: 'center', marginBottom: 16 },
+
+  errorText: { ...f, fontSize: fs(13), color: p.error, textAlign: 'center', marginBottom: 4 },
 
   card: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
+    backgroundColor: p.card,
+    borderWidth: hairline,
+    borderColor: p.border,
     borderRadius: 16,
     padding: 20,
     alignItems: 'center',
@@ -189,6 +200,7 @@ const styles = StyleSheet.create({
   },
   cardDisabled: { opacity: 0.6 },
   cardEmoji: { fontSize: 32 },
-  cardTitle: { fontSize: 17, fontWeight: '800', color: '#111827' },
-  cardBody: { fontSize: 13, color: '#6B7280', textAlign: 'center', lineHeight: 18 },
-});
+  cardTitle: { ...f, fontSize: fs(17), fontWeight: '800', color: p.text },
+  cardBody: { ...f, fontSize: fs(13), color: p.textSecondary, textAlign: 'center', lineHeight: fs(18) },
+  });
+}

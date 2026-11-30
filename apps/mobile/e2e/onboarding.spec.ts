@@ -59,7 +59,23 @@ test.describe('Onboarding', () => {
     }
     await page.getByPlaceholder('DD/MM/YYYY').fill('99/99/9999');
     await page.getByText("Let's Go", { exact: true }).click();
-    await expect(page.getByText('Enter a valid date (DD/MM/YYYY)')).toBeVisible();
+    // D25: onboarding uses the shared /auth/testdate validation and wording.
+    await expect(page.getByText('Enter a valid date in DD/MM/YYYY format')).toBeVisible();
+    await expect(page).toHaveURL(/\/onboarding/);
+  });
+
+  test('a past date is rejected with the shared wording and the skip hint (D25)', async ({ page }) => {
+    for (let i = 0; i < 3; i++) {
+      await page.getByText('Next', { exact: true }).click();
+    }
+    const past = new Date();
+    past.setDate(past.getDate() - 1);
+    const dd = String(past.getDate()).padStart(2, '0');
+    const mm = String(past.getMonth() + 1).padStart(2, '0');
+    await page.getByPlaceholder('DD/MM/YYYY').fill(`${dd}/${mm}/${past.getFullYear()}`);
+    await page.getByText("Let's Go", { exact: true }).click();
+    await expect(page.getByText(/That date has passed.*Skip for now/)).toBeVisible();
+    await expect(page).toHaveURL(/\/onboarding/);
   });
 
   test('valid date accepts and navigates away', async ({ page }) => {

@@ -108,7 +108,7 @@ export default function TasterScreen() {
           <Text style={styles.upsellItem}>{'✓  Track your progress with spaced repetition'}</Text>
           <Text style={styles.upsellItem}>{'✓  Ask Pip, the AI tutor, to explain any answer'}</Text>
           <Text style={styles.upsellItem}>{'✓  Take a free mock test, scored against the pass mark'}</Text>
-          <Text style={styles.upsellItem}>{'✓  Pass probability score updated daily'}</Text>
+          <Text style={styles.upsellItem}>{'✓  Readiness estimate updated daily'}</Text>
         </View>
 
         <TouchableOpacity style={styles.primaryBtn} onPress={() => { void setOnboardingComplete(); router.replace('/auth/signup'); }} activeOpacity={0.85}>

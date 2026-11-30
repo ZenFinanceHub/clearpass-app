@@ -5,6 +5,7 @@ import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-nati
 import { useRouter } from 'expo-router';
 import { useNetwork } from '@/src/NetworkContext';
 import { OfflineBanner } from '@/src/components/OfflineBanner';
+import { useTheme } from '@/src/theme';
 
 type StudyCard = {
   route: string;
@@ -29,6 +30,18 @@ const ONLINE_ONLY = new Set(['/aitutor']);
 function StudyScreen() {
   const router = useRouter();
   const { isOffline } = useNetwork();
+  const theme = useTheme();
+  // UX-R 3/6: this hub was hard-coded light (it ignored Dark Mode and High
+  // Contrast). Plain light keeps the existing look; otherwise theme colours.
+  const themed = theme.isDark || theme.highContrast;
+  const t = themed
+    ? {
+        container: { backgroundColor: theme.backgroundColor },
+        heading: { color: theme.textColor },
+        sub: { color: theme.subTextColor },
+        card: { backgroundColor: theme.cardColor, borderColor: theme.borderColor, ...(theme.highContrast ? { borderWidth: theme.strokes.hairline } : null) },
+      }
+    : null;
 
   const rows: StudyCard[][] = [];
   for (let i = 0; i < CARDS.length; i += 2) {
@@ -38,10 +51,10 @@ function StudyScreen() {
   return (
     <>
       <OfflineBanner />
-      <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+      <ScrollView style={[styles.container, t?.container]} contentContainerStyle={styles.content}>
         <View style={styles.header}>
-          <Text style={styles.heading}>Study</Text>
-          <Text style={styles.subheading}>Everything you need to pass</Text>
+          <Text style={[styles.heading, t?.heading]}>Study</Text>
+          <Text style={[styles.subheading, t?.sub]}>Everything you need to pass</Text>
         </View>
         <View style={styles.grid}>
           {rows.map((row, ri) => (
@@ -51,13 +64,13 @@ function StudyScreen() {
                 return (
                   <TouchableOpacity
                     key={card.route}
-                    style={[styles.card, disabled && styles.cardDisabled]}
+                    style={[styles.card, t?.card, disabled && styles.cardDisabled]}
                     onPress={() => { if (!disabled) router.push(card.route as any); }}
                     activeOpacity={disabled ? 1 : 0.8}
                   >
                     <Text style={[styles.emoji, disabled && styles.textDisabled]}>{card.emoji}</Text>
-                    <Text style={[styles.title, disabled && styles.textDisabled]}>{card.title}</Text>
-                    <Text style={[styles.subtitle, disabled && styles.textDisabled]}>
+                    <Text style={[styles.title, t?.heading, disabled && styles.textDisabled]}>{card.title}</Text>
+                    <Text style={[styles.subtitle, t?.sub, disabled && styles.textDisabled]}>
                       {disabled ? 'Requires internet' : card.subtitle}
                     </Text>
                   </TouchableOpacity>

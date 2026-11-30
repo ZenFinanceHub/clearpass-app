@@ -25,6 +25,13 @@ const READY_TO_BOOK_THRESHOLD = 80;
  *   35% — average mock-test score over the last 5 attempts (covers exam stamina)
  *   15% — question volume factor (rewards consistent practice, caps at 500 Qs)
  */
+/**
+ * @deprecated for the readiness FIGURE (D24, 2026-11-26): the one readiness
+ * estimate is apps/mobile src/readinessData.ts learnerReadiness (mirrored in
+ * server/lib/readinessEstimate.js). `score` is no longer shown or stored
+ * anywhere; only `weakTopics` (topics under 70%) is still read, by the
+ * instructor's pupil card.
+ */
 export function calculateReadiness(progress: UserProgress): ReadinessResult {
   const { topicScores, totalQuestionsAnswered, mockTestHistory } = progress;
 

@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
+import { paywallHref } from '@/src/paywallNav';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Alert } from '@/src/CrossPlatformAlert';
 import { supabase } from '@/src/supabase';
@@ -28,7 +29,9 @@ import { SubscriptionCardV2 } from '@/src/profile/SubscriptionCardV2';
 import { useOsReduceMotion } from '@/src/design/ThemeProvider';
 import { REDUCED_MOTION_SETTING, reduceMotionToggleState } from '@/src/design/motion';
 import { Colors } from '@/src/constants/theme';
-import { calculateReadiness } from '@clearpass/core';
+import { Icon } from '@/src/ui/Icon';
+import { initialsFor, presentableName } from '@/src/displayName';
+import { learnerReadiness } from '@/src/readinessData';
 import { allQuestions, highwayCodeChapters, roadSigns } from '@clearpass/content';
 import { loadUserProgress, getMasteredTopics, USER_SPECIFIC_KEYS } from '@/src/storage';
 import { getProxyUrl } from '@/src/proxyUrl';
@@ -112,19 +115,19 @@ const SETTINGS: SettingConfig[] = [
     key: 'textToSpeech',
     label: 'Text to Speech',
     description: 'Reads questions aloud automatically when you start a practice session.',
-    icon: '[ >> ]',
+    icon: '🗣️',
   },
   {
     key: 'wordSpacing',
     label: 'Increased Spacing',
     description: 'Adds extra letter and word spacing to make text easier to read.',
-    icon: '[ sp ]',
+    icon: '↔️',
   },
   {
     key: 'creamBackground',
     label: 'Cream Background',
     description: 'Replaces the light background with a warm cream tone, easier on the eyes.',
-    icon: '[ bg ]',
+    icon: '🎨',
   },
 ];
 
@@ -133,10 +136,18 @@ const ACCESSIBILITY_ROWS: SettingConfig[] = uiV2 ? [...SETTINGS, REDUCED_MOTION_
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/);
-  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
-  return name.slice(0, 2).toUpperCase();
+/** Offline-cache row status: a tick once cached, an empty circle before. */
+function CacheIcon({ cached }: { cached: boolean }) {
+  return (
+    <View style={styles.cacheIcon}>
+      <Icon
+        name={cached ? 'checkmark-circle' : 'ellipse-outline'}
+        size={18}
+        color={cached ? Colors.indigo : '#9CA3AF'}
+        accessibilityLabel={cached ? 'Cached' : 'Not cached yet'}
+      />
+    </View>
+  );
 }
 
 function formatTime(hour: number, minute: number): string {
@@ -289,7 +300,7 @@ export default function SettingsScreen() {
       const progress = await loadUserProgress();
       if (progress) {
         setUserTestDate(progress.testDate ?? null);
-        setUserReadiness(calculateReadiness(progress).score);
+        setUserReadiness(learnerReadiness(progress).value);
         setUserStreak(progress.studyStreakDays ?? 0);
         setFreezeCount(progress.streakFreezeCount ?? 0);
       }
@@ -609,7 +620,8 @@ export default function SettingsScreen() {
 
   // ─── Derived display ─────────────────────────────────────────────────────
 
-  const displayInitials = username ? getInitials(username) : '?';
+  const displayInitials = initialsFor(username);
+  const shownName = presentableName(username);
 
   const displayHour = pickerHour % 12 || 12;
   const displayAmPm = pickerHour >= 12 ? 'PM' : 'AM';
@@ -631,7 +643,7 @@ export default function SettingsScreen() {
       {uiV2 ? <SubscriptionCardV2 /> : (
       <TouchableOpacity
         style={[styles.subscriptionCard, { backgroundColor: isPro ? Colors.indigo : theme.cardColor, borderColor: isPro ? Colors.indigo : Colors.border }]}
-        onPress={() => router.push('/paywall')}
+        onPress={() => router.push(paywallHref('general', '/(tabs)/settings') as never)}
         activeOpacity={0.85}
       >
         <View style={styles.subscriptionCardLeft}>
@@ -679,7 +691,7 @@ export default function SettingsScreen() {
           </View>
           <View style={styles.profileInfo}>
             <Text style={[styles.profileName, { fontSize: theme.fontSize(16), color: theme.textColor }]} numberOfLines={1}>
-              {username ?? 'User'}
+              {shownName ?? 'Add your name'}
             </Text>
             {email ? (
               <Text style={[styles.profileEmail, { fontSize: theme.fontSize(13), color: theme.subTextColor }]} numberOfLines={1}>
@@ -753,10 +765,10 @@ export default function SettingsScreen() {
               color: testResult?.passed ? Colors.indigo : testResult ? '#B45309' : theme.subTextColor,
             }]}>
               {testResult?.passed
-                ? 'Passed [V]' + (testResult.score ? ' - Score: ' + String(testResult.score) + '/50' : '')
+                ? 'Passed ✓' + (testResult.score ? ' · Score: ' + String(testResult.score) + '/50' : '')
                 : testResult
                   ? 'Resit booked'
-                  : 'Record your test result ->'}
+                  : 'Record your test result →'}
             </Text>
           </View>
           <Text style={styles.chevron}>{'>'}</Text>
@@ -813,7 +825,7 @@ export default function SettingsScreen() {
         <TouchableOpacity style={[styles.row, styles.rowBorder]} onPress={() => router.push('/testday' as any)} activeOpacity={0.85}>
           <View style={styles.textWrap}>
             <Text style={[styles.label, { fontSize: theme.fontSize(15), fontFamily: theme.fontFamily, color: theme.textColor }]}>{'🎯 Test Day Mode'}</Text>
-            <Text style={[styles.description, { fontSize: theme.fontSize(12), color: theme.subTextColor }]}>{'Preview test-day conditions'}</Text>
+            <Text style={[styles.description, { fontSize: theme.fontSize(12), color: theme.subTextColor }]}>{uiV2 ? 'Practise test-day conditions' : 'Preview test-day conditions'}</Text>
           </View>
           <Text style={styles.chevron}>{'›'}</Text>
         </TouchableOpacity>
@@ -852,7 +864,7 @@ export default function SettingsScreen() {
             key={item.key}
             style={[styles.row, index < ACCESSIBILITY_ROWS.length - 1 && styles.rowBorder]}
           >
-            <View style={styles.iconWrap}>
+            <View style={styles.iconWrap} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
               <Text style={styles.iconText}>{item.icon}</Text>
             </View>
             <View style={styles.textWrap}>
@@ -968,21 +980,21 @@ export default function SettingsScreen() {
 
       <View style={[styles.group, { backgroundColor: theme.cardColor }]}>
         <View style={[styles.cacheRow, styles.rowBorder]}>
-          <Text style={styles.cacheIcon}>{cacheStatus?.questions ? '[+]' : '[ ]'}</Text>
+          <CacheIcon cached={!!cacheStatus?.questions} />
           <View style={styles.textWrap}>
             <Text style={[styles.label, { fontSize: theme.fontSize(15), fontFamily: theme.fontFamily, color: theme.textColor }]}>{'Questions'}</Text>
             <Text style={[styles.description, { fontSize: theme.fontSize(12), color: theme.subTextColor }]}>{allQuestions.length}{' questions cached'}</Text>
           </View>
         </View>
         <View style={[styles.cacheRow, styles.rowBorder]}>
-          <Text style={styles.cacheIcon}>{cacheStatus?.highwayCode ? '[+]' : '[ ]'}</Text>
+          <CacheIcon cached={!!cacheStatus?.highwayCode} />
           <View style={styles.textWrap}>
             <Text style={[styles.label, { fontSize: theme.fontSize(15), fontFamily: theme.fontFamily, color: theme.textColor }]}>{'Highway Code'}</Text>
             <Text style={[styles.description, { fontSize: theme.fontSize(12), color: theme.subTextColor }]}>{highwayCodeChapters.length}{' chapters cached'}</Text>
           </View>
         </View>
         <View style={[styles.cacheRow, styles.rowBorder]}>
-          <Text style={styles.cacheIcon}>{cacheStatus?.roadSigns ? '[+]' : '[ ]'}</Text>
+          <CacheIcon cached={!!cacheStatus?.roadSigns} />
           <View style={styles.textWrap}>
             <Text style={[styles.label, { fontSize: theme.fontSize(15), fontFamily: theme.fontFamily, color: theme.textColor }]}>{'Road Signs'}</Text>
             <Text style={[styles.description, { fontSize: theme.fontSize(12), color: theme.subTextColor }]}>{roadSigns.length}{' signs cached'}</Text>
@@ -1464,7 +1476,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     gap: 12,
   },
-  cacheIcon: { fontSize: 13, fontWeight: '800', color: Colors.indigo, width: 28, textAlign: 'center' },
+  cacheIcon: { width: 28, alignItems: 'center', justifyContent: 'center' },
   cacheLastLabel: { fontSize: 13, fontWeight: '600', flex: 1 },
   cacheLastValue: { fontSize: 13, fontWeight: '700' },
   refreshCacheBtn: {

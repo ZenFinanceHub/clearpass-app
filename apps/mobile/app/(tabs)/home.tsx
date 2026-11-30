@@ -20,10 +20,10 @@ import { useClientDimensions } from '@/src/hooks/useClientDimensions';
 import { getHazardVideoList } from '@/src/hazardVideos';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, useFocusEffect } from 'expo-router';
+import { paywallHref } from '@/src/paywallNav';
 import {
   UserProgress,
   awardXp,
-  calculateReadiness,
   generateDailyChallenge,
   getXpLevel,
 } from '@clearpass/core';
@@ -46,9 +46,9 @@ import {
 } from '@/src/notifications';
 import { buildTodaySummary } from '../studyplan';
 import { loadSRState, getDueQuestions } from '@/src/spacedRepetition';
-import { computeAndSavePassProbability, PassProbabilityResult } from '@/src/passProbability';
+import { computeAndSavePassProbability, PassProbabilityResult, syncPracticeStatsFromDevice } from '@/src/passProbability';
 import { dismissNudge, refreshNudges, TutorNudge, NudgeType } from '@/src/tutorNudges';
-import { checkAndTriggerCelebrations, CelebrationEvent } from '@/src/celebrations';
+import { claimCelebrations, type Celebration } from '@/src/celebrations';
 import { hasStreakMilestone, maybeRequestReview, ReviewTrigger } from '@/src/reviewPrompt';
 import { checkStreakToast } from '@/src/streakToasts';
 import { StreakToast } from '@/src/components/StreakToast';
@@ -64,9 +64,11 @@ import { useTheme } from '@/src/theme';
 import { Colors } from '@/src/constants/theme';
 import { useNetwork } from '@/src/NetworkContext';
 import { uiV2 } from '@/src/uiFlags';
+import { legacyGreeting } from '@/src/displayName';
 import { HomeV2Screen } from '@/src/home/HomeV2Screen';
 import { SCHEDULED_TESTS_KEY, futureScheduledMocks, type ScheduledMockTest } from '@/src/scheduledMocks';
 import { QOTD_XP, qotdDateKey, qotdIndex, qotdStorageKey } from '@/src/qotd';
+import { learnerReadiness } from '@/src/readinessData';
 
 // ─── NudgesSection ────────────────────────────────────────────────────────────
 
@@ -210,9 +212,8 @@ function HomeScreen() {
   const [aiStudyPlan, setAiStudyPlan] = useState<StudyPlan | null>(null);
   const [passProb, setPassProb]       = useState<PassProbabilityResult | null>(null);
   const [nudges, setNudges]           = useState<TutorNudge[]>([]);
-  const [celebQueue, setCelebQueue]   = useState<CelebrationEvent[]>([]);
   const reviewTriggerRef = useRef<ReviewTrigger | null>(null);
-  const [activeCelebration, setActiveCelebration] = useState<CelebrationEvent | null>(null);
+  const [activeCelebration, setActiveCelebration] = useState<Celebration | null>(null);
   const [streakToastDays, setStreakToastDays] = useState<number | null>(null);
   const [pendingChallenges, setPendingChallenges] = useState(0);
   const [homeDueCount, setHomeDueCount] = useState(0);
@@ -306,15 +307,21 @@ function HomeScreen() {
         // (skips today once studied).
         void ensureReminderDefaults();
 
-        const fresh = await loadUserProgress();
+        let fresh = await loadUserProgress();
         if (fresh) {
           setProgress(fresh);
           try {
-            const celebEvents = await checkAndTriggerCelebrations(fresh);
-            if (celebEvents.length > 0) {
-              if (hasStreakMilestone(celebEvents)) reviewTriggerRef.current = 'streak_milestone';
-              setActiveCelebration(celebEvents[0]);
-              setCelebQueue(celebEvents.slice(1));
+            // At most one (consolidated) celebration; the record is saved
+            // with the progress so it never replays on any device.
+            const claimed = await claimCelebrations(fresh);
+            if (claimed.changed) {
+              fresh = claimed.progress;
+              await saveUserProgress(fresh);
+              setProgress(fresh);
+            }
+            if (claimed.celebration) {
+              if (hasStreakMilestone(claimed.celebration.events)) reviewTriggerRef.current = 'streak_milestone';
+              setActiveCelebration(claimed.celebration);
             }
           } catch {}
           try {
@@ -339,8 +346,9 @@ function HomeScreen() {
         setAiStudyPlan(plan);
 
         try {
-          const [srState, freshProg] = await Promise.all([loadSRState(), loadUserProgress()]);
-          if (freshProg) {
+          const [srState, loadedProg] = await Promise.all([loadSRState(), loadUserProgress()]);
+          if (loadedProg) {
+            const freshProg = await syncPracticeStatsFromDevice(loadedProg, srState, allQuestions);
             const prob = await computeAndSavePassProbability(freshProg, srState, allQuestions);
             setPassProb(prob);
             setNudges(await refreshNudges(freshProg, srState, allQuestions));
@@ -491,16 +499,10 @@ function HomeScreen() {
   }
 
   function handleCelebDismiss() {
-    const [next, ...rest] = celebQueue;
-    if (next) {
-      setActiveCelebration(next);
-      setCelebQueue(rest);
-    } else {
-      setActiveCelebration(null);
-      const trigger = reviewTriggerRef.current;
-      reviewTriggerRef.current = null;
-      if (trigger) void maybeRequestReview(trigger);
-    }
+    setActiveCelebration(null);
+    const trigger = reviewTriggerRef.current;
+    reviewTriggerRef.current = null;
+    if (trigger) void maybeRequestReview(trigger);
   }
 
   const xp      = progress?.xp ?? 0;
@@ -508,7 +510,7 @@ function HomeScreen() {
   const streak  = progress?.studyStreakDays ?? 0;
   const freezeCount = (progress?.isPro ? progress.streakFreezeCount : 0) ?? 0;
   const tip     = DAILY_TIPS[new Date().getDay() % 3];
-  const readinessPct = progress ? calculateReadiness(progress).score : 0;
+  const readinessPct = progress ? learnerReadiness(progress).value : 0; // D24: shared estimate until the device-merged value loads
 
   const xpBadgeLabel = xpData.level === 5 ? 'TEST READY' : `LEVEL ${xpData.level}`;
   const xpMsg =
@@ -598,8 +600,8 @@ function HomeScreen() {
         <View style={styles.pipHeaderInner}>
           <Pip size={64} mood={isLoading ? 'sleepy' : pipMood} />
           <View style={styles.pipHeaderText}>
-            <Text style={styles.pipGreeting}>
-              {username ? `Hey, ${username}!` : 'Hey there!'}
+            <Text style={styles.pipGreeting} numberOfLines={1}>
+              {legacyGreeting(username)}
             </Text>
             <Text style={styles.pipMessage} numberOfLines={2}>
               {isLoading ? 'Loading your progress…' : pipMessage}
@@ -625,7 +627,7 @@ function HomeScreen() {
           <View style={styles.statusDivider} />
           <View style={styles.statusItem}>
             <Text style={styles.statusEmoji}>{prob >= 70 ? '✅' : prob >= 45 ? '📈' : '📚'}</Text>
-            <Text style={styles.statusValue}>{prob}{'%'}</Text>
+            <Text style={styles.statusValue} testID="home-pass-prob">{`${prob}%`}</Text>
             <Text style={styles.statusLabel}>{'pass prob'}</Text>
           </View>
         </View>
@@ -650,7 +652,7 @@ function HomeScreen() {
         ) : (
           <TouchableOpacity
             style={styles.proBanner}
-            onPress={() => router.push('/paywall')}
+            onPress={() => router.push(paywallHref('general', '/(tabs)/home') as never)}
             activeOpacity={0.85}
           >
             <View style={styles.proBannerLeft}>
@@ -1023,7 +1025,7 @@ function HomeScreen() {
       </Modal>
     </ScrollView>
     {activeCelebration && (
-      <CelebrationModal event={activeCelebration} onDismiss={handleCelebDismiss} />
+      <CelebrationModal event={activeCelebration.events[0]} also={activeCelebration.also} onDismiss={handleCelebDismiss} />
     )}
     {streakToastDays !== null && (
       <StreakToast days={streakToastDays} onHide={() => setStreakToastDays(null)} />

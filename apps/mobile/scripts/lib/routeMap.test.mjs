@@ -7,8 +7,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   V2_TAB_ORDER, TAB_ROUTE, ROUTE_TAB, V2_HEADER_TITLE, tabForRoute, withTapNonce,
-  LEARN_HUB, TESTS_HUB, PROGRESS_LINKS, MAPPED_ROUTES, resolveRouteFile, DOC_PATHS_NOT_APP_ROUTES,
-  LEGACY_ROUTE_TAB, routeLanding, TOPIC_PICKER_ROUTE,
+  LEARN_HUB, TESTS_HUB, TEST_DAY_ENTRY, PROGRESS_LINKS, MAPPED_ROUTES, resolveRouteFile, DOC_PATHS_NOT_APP_ROUTES,
+  LEGACY_ROUTE_TAB, routeLanding, TOPIC_PICKER_ROUTE, REDIRECT_ROUTES,
 } from '../../src/nav/routeMap.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -158,6 +158,25 @@ test('route landings: explicit cases', () => {
   assert.equal(on('/nope'), null);
 });
 
+test('/profile (UX-R 8): a redirect file that opens the Profile tab, flag on and off', () => {
+  assert.equal(resolveRouteFile('/profile', FILES), 'profile');
+  assert.deepEqual(routeLanding('/profile', FILES, true), { file: '(tabs)/settings', tab: 'profile', redirectTo: '/settings' });
+  assert.deepEqual(routeLanding('/profile', FILES, false), { file: '(tabs)/settings', tab: 'settings', redirectTo: '/settings' });
+  // Every redirect file exists and renders an expo-router <Redirect> to its target.
+  for (const [file, target] of Object.entries(REDIRECT_ROUTES)) {
+    const src = fs.readFileSync(path.join(appDir, `${file}.tsx`), 'utf8');
+    assert.match(src, new RegExp(`<Redirect href="${target.replace(/[()]/g, '\\$&')}"`), file);
+  }
+});
+
+test('/aitutor (UX-R 8, F5): the tutor screen does not need a bottom tab bar', () => {
+  // useBottomTabBarHeight() throws outside a tab navigator, which is what sent
+  // /aitutor (a stack screen re-exporting the tutor) to the error boundary and /.
+  const src = fs.readFileSync(path.join(appDir, '(tabs)/tutor.tsx'), 'utf8');
+  assert.doesNotMatch(src, /useBottomTabBarHeight\(/);
+  assert.match(src, /useContext\(BottomTabBarHeightContext\) \?\? 0/);
+});
+
 test('the topic-picker link and every hub entry land on the tab that owns them', () => {
   assert.deepEqual(routeLanding(TOPIC_PICKER_ROUTE, FILES, true), { file: '(tabs)/learn', tab: 'learn', redirectTo: null });
   for (const e of LEARN_HUB) {
@@ -166,6 +185,8 @@ test('the topic-picker link and every hub entry land on the tab that owns them',
     assert.ok(l.tab === 'learn' || l.tab === null, `${e.id} -> ${l.tab}`);
   }
   for (const e of TESTS_HUB) assert.equal(routeLanding(e.route, FILES, true).tab, 'tests', e.id);
+  // UX-R 16 option 1: the Tests hub's Test Day Mode row opens the existing stack screen.
+  assert.deepEqual(routeLanding(TEST_DAY_ENTRY.route, FILES, true), { file: 'testday', tab: null, redirectTo: null });
   for (const e of PROGRESS_LINKS) {
     const l = routeLanding(e.route, FILES, true);
     assert.ok(l.tab === 'progress' || l.tab === null, e.id);

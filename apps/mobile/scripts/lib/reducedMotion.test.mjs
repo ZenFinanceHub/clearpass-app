@@ -73,12 +73,17 @@ test('one hook: the theme and the road animation use useReduceMotion, no paralle
   assert.deepEqual(offenders, ['src/design/ThemeProvider.tsx']);
 });
 
-test('ui_v2 Home celebrations respect it (no confetti or Pip bounce); other callers unchanged', () => {
+test('celebrations respect it everywhere (no confetti or Pip bounce)', () => {
   const modal = read('src/components/CelebrationModal.tsx');
-  assert.match(modal, /reduceMotion = false,/);
-  assert.match(modal, /\{!reduceMotion && pieces\.map/);
+  // UX-R item 2: callers that pass no prop now follow useReduceMotion() (the
+  // OS setting with the flag off; the in-app toggle with ui_v2 on) instead of
+  // always animating.
+  assert.match(modal, /const reduceMotion = reduceMotionProp \?\? appReduceMotion;/);
+  assert.match(modal, /const appReduceMotion = useReduceMotion\(\);/);
+  assert.match(modal, /\{!reduceMotion && \(/);
+  assert.match(modal, /if \(reduceMotion\) return;/);
   assert.match(read('src/home/HomeV2Screen.tsx'), /<CelebrationModal [^>]*reduceMotion=\{reduceMotion\}/);
-  // Flag-off Home still renders it without the prop.
+  // Flag-off Home renders it without the prop, i.e. it follows the OS setting.
   assert.match(read('app/(tabs)/home.tsx'), /<CelebrationModal(?![^>]*reduceMotion)[^>]*\/>/);
 });
 

@@ -26,6 +26,10 @@ import {
   TopicCategory,
   UserProgress,
 } from '@clearpass/core';
+import { TOPIC_SHORT_LABELS, topicMasteryRows } from '@/src/topicLabels';
+import { learnerReadiness } from '@/src/readinessData';
+import { readinessCopy, pick } from '@/src/readinessCopy';
+import { uiV2 } from '@/src/uiFlags';
 import { useTheme } from '@/src/theme';
 import { Colors } from '@/src/constants/theme';
 import { INSTRUCTOR_PAYOUT_WORST_CASE_MINOR, formatMinor } from '../server/lib/earnings';
@@ -107,22 +111,7 @@ type PayoutProofData = {
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-const TOPIC_LABELS: Record<TopicCategory, string> = {
-  [TopicCategory.Alertness]: 'Alertness',
-  [TopicCategory.Attitude]: 'Attitude',
-  [TopicCategory.SafetyAndYourVehicle]: 'Safety & Vehicle',
-  [TopicCategory.SafetyMargins]: 'Safety Margins',
-  [TopicCategory.HazardAwareness]: 'Hazard Awareness',
-  [TopicCategory.VulnerableRoadUsers]: 'Vulnerable Users',
-  [TopicCategory.OtherTypes]: 'Other Vehicles',
-  [TopicCategory.VehicleHandling]: 'Vehicle Handling',
-  [TopicCategory.MotorwayRules]: 'Motorway Rules',
-  [TopicCategory.RulesOfTheRoad]: 'Rules of the Road',
-  [TopicCategory.RoadAndTrafficSigns]: 'Road Signs',
-  [TopicCategory.DocumentsAndRegulations]: 'Documents',
-  [TopicCategory.AccidentsAndEmergencies]: 'Accidents',
-  [TopicCategory.VehicleLoading]: 'Vehicle Loading',
-};
+const TOPIC_LABELS = TOPIC_SHORT_LABELS as Record<TopicCategory, string>;
 
 const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 
@@ -226,7 +215,8 @@ function LearnerCard({ data, onPress }: { data: LearnerEntry; onPress: () => voi
   // user_progress's RLS-blocked read alone. rel.status is what tells them
   // apart, so the UI has to key off that rather than progress being absent.
   const sharingOff = rel.status === 'consent_withdrawn';
-  const readiness = progress?.readinessScore ?? 0;
+  // Same figure the pupil sees on Home and Progress (UX-R round 2, Task 2).
+  const readiness = progress ? learnerReadiness(progress).value : 0;
   const color     = probColor(readiness);
   const streak    = progress?.studyStreakDays ?? 0;
   const totalQ    = progress?.totalQuestionsAnswered ?? 0;
@@ -254,7 +244,7 @@ function LearnerCard({ data, onPress }: { data: LearnerEntry; onPress: () => voi
           </View>
         ) : (
           <View style={[styles.probBadge, { borderColor: color }]}>
-            <Text style={[styles.probBadgeText, { color }]}>{readiness}{'%'}</Text>
+            <Text style={[styles.probBadgeText, { color }]} testID="instructor-card-readiness">{readiness}{'%'}</Text>
           </View>
         )}
       </View>
@@ -308,7 +298,8 @@ function LearnerDetailView({
   // way (brand-new pupil vs. sharing turned off), so every section below
   // that depends on it is keyed off rel.status instead.
   const sharingOff = rel.status === 'consent_withdrawn';
-  const readiness = progress?.readinessScore ?? 0;
+  // Same figure the pupil sees on Home and Progress (UX-R round 2, Task 2).
+  const readiness = progress ? learnerReadiness(progress).value : 0;
   const color     = probColor(readiness);
   const streak    = progress?.studyStreakDays ?? 0;
   const totalQ    = progress?.totalQuestionsAnswered ?? 0;
@@ -316,7 +307,6 @@ function LearnerDetailView({
   const best      = bestMock(mocks);
   const dots      = progress ? activityDots(progress) : Array(7).fill(false);
   const recentMocks = [...mocks].sort((a, b) => new Date(b.takenAt).getTime() - new Date(a.takenAt).getTime()).slice(0, 8);
-  const topics    = Object.values(TopicCategory);
   const today     = new Date();
 
   return (
@@ -352,9 +342,9 @@ function LearnerDetailView({
         <>
           {/* Pass probability */}
           <View style={[styles.probCard, { backgroundColor: theme.cardColor }]}>
-            <Text style={styles.probCardLabel}>{'PASS PROBABILITY'}</Text>
+            <Text style={styles.probCardLabel}>{pick(readinessCopy.progress.cardTitle, uiV2)}</Text>
             <View style={[styles.probCircle, { borderColor: color }]}>
-              <Text style={[styles.probCircleValue, { color }]}>{readiness}{'%'}</Text>
+              <Text style={[styles.probCircleValue, { color }]} testID="pupil-detail-readiness">{readiness}{'%'}</Text>
               <Text style={[styles.probCircleSub, { color: theme.subTextColor }]}>
                 {readiness >= 80 ? 'Test Ready' : readiness >= 50 ? 'Getting There' : 'Needs Work'}
               </Text>
@@ -399,13 +389,12 @@ function LearnerDetailView({
           {/* Topic breakdown */}
           <View style={[styles.section, { backgroundColor: theme.cardColor }]}>
             <Text style={styles.sectionTitle}>{'TOPIC MASTERY'}</Text>
-            {topics.map(cat => {
-              const pct   = progress?.topicScores[cat] ?? 0;
+            {topicMasteryRows(progress?.topicScores, TOPIC_SHORT_LABELS).map(({ key: cat, label, pct }) => {
               const color = barColor(pct);
               return (
-                <View key={cat} style={styles.topicRow}>
+                <View key={cat} style={styles.topicRow} testID={`pupil-topic-${cat}`}>
                   <View style={styles.topicLabelRow}>
-                    <Text style={[styles.topicName, { color: theme.textColor }]}>{TOPIC_LABELS[cat]}</Text>
+                    <Text style={[styles.topicName, { color: theme.textColor }]}>{label}</Text>
                     <Text style={[styles.topicPct, { color }]}>{pct}{'%'}</Text>
                   </View>
                   <View style={styles.barTrack}>

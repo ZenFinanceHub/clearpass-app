@@ -38,7 +38,6 @@
 // Any other (allow-listed) target -> CLEARPASS_SEED_PASSWORD is required,
 // because this repo is public.
 
-const { createClient } = require('@supabase/supabase-js');
 const { assertSafeSeedTarget, parseAllowedHosts } = require('../lib/envGuard');
 
 const LOCAL_PASSWORD = 'ClearPass-local-1';
@@ -53,14 +52,47 @@ const TOPICS = [
 
 const iso = (offsetDays) => new Date(Date.now() + offsetDays * DAY).toISOString();
 
-// Same weights as packages/core/src/calculateReadiness.ts (and the copy in
-// seed-test-learners.js): 50% topic accuracy, 35% recent mocks, 15% volume.
-function readiness(topicScores, totalQuestionsAnswered, mockTestHistory) {
-  const avgTopic = TOPICS.reduce((s, t) => s + (topicScores[t] ?? 0), 0) / TOPICS.length;
-  const recent = mockTestHistory.slice(-5);
-  const avgMock = recent.length ? recent.reduce((s, m) => s + (m.score / 50) * 100, 0) / recent.length : 0;
-  const volume = Math.min(totalQuestionsAnswered / 500, 1) * 100;
-  return Math.min(100, Math.max(0, Math.round(avgTopic * 0.5 + avgMock * 0.35 + volume * 0.15)));
+// D24: the stored readinessScore is the shared readiness estimate (the
+// server's mirror of apps/mobile/src/readinessData.ts learnerReadiness), so a
+// freshly seeded account already stores what every screen shows.
+const { readinessEstimate } = require('../lib/readinessEstimate');
+
+// Questions per topic in packages/content (checked by
+// scripts/lib/seedFixtures.test.mjs, so a content change can't silently
+// make a fixture claim more distinct questions than exist).
+const BANK_SIZES = {
+  Alertness: 26, Attitude: 38, SafetyAndYourVehicle: 82, SafetyMargins: 34,
+  HazardAwareness: 78, VulnerableRoadUsers: 71, OtherTypes: 22, VehicleHandling: 45,
+  MotorwayRules: 56, RulesOfTheRoad: 67, RoadAndTrafficSigns: 134,
+  DocumentsAndRegulations: 25, AccidentsAndEmergencies: 55, VehicleLoading: 19,
+};
+
+// The synced per-topic practice summary (progress.practiceStats, read by
+// the pass probability's Practice Accuracy and Topic Coverage; see
+// apps/mobile/src/readinessData.ts). Consistent with the rest of the
+// fixture: answers per topic add up to totalQuestionsAnswered (split in
+// proportion to the question bank, largest remainder), correct answers
+// follow that topic's score, and distinct questions are ~80% of answers,
+// never more than the bank holds.
+function practiceStats(topicScores, answered) {
+  const bankTotal = TOPICS.reduce((s, t) => s + BANK_SIZES[t], 0);
+  const raw = TOPICS.map((t) => (answered * BANK_SIZES[t]) / bankTotal);
+  const counts = raw.map(Math.floor);
+  let left = answered - counts.reduce((s, n) => s + n, 0);
+  raw.map((v, i) => [v - Math.floor(v), i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).forEach(([, i]) => {
+    if (left > 0) { counts[i] += 1; left -= 1; }
+  });
+  const byTopic = {};
+  TOPICS.forEach((t, i) => {
+    const n = counts[i];
+    if (n === 0) return;
+    byTopic[t] = {
+      seen: Math.min(BANK_SIZES[t], Math.max(1, Math.round(n * 0.8))),
+      answered: n,
+      correct: Math.round((n * (topicScores[t] ?? 0)) / 100),
+    };
+  });
+  return { byTopic };
 }
 
 // Deterministic topic scores around `level`, so re-seeding is stable.
@@ -75,32 +107,41 @@ function mocks(userKey, list) {
     passed: score >= 43,
     takenAt: iso(-daysAgo),
     timeTakenSeconds: 2400 + i * 60,
+    // Same shape app/(tabs)/mock.tsx writes for a Standard mock.
+    total: 50,
+    passMark: 43,
+    topicBreakdown: Object.fromEntries(TOPICS.map((t) => [t, Math.round((score / 50) * 100)])),
   }));
 }
 
-function progress({ key, level, answered, mockList, streak, xp, lastStudiedDaysAgo, testDateDays, pro }) {
-  const topicScores = answered ? scores(level) : Object.fromEntries(TOPICS.map((t) => [t, 0]));
+function progress({ key, level, answered, mockList, streak, xp, lastStudiedDaysAgo, testDateDays, pro, topicOverrides, hazard, battles }) {
+  const topicScores = answered
+    ? { ...scores(level), ...(topicOverrides || {}) }
+    : Object.fromEntries(TOPICS.map((t) => [t, 0]));
   const mockTestHistory = mocks(key, mockList);
-  return {
+  const out = {
     topicScores,
     totalQuestionsAnswered: answered,
+    practiceStats: practiceStats(topicScores, answered),
     mockTestHistory,
-    readinessScore: readiness(topicScores, answered, mockTestHistory),
+    readinessScore: 0, // set below from the finished progress
     lastStudied: lastStudiedDaysAgo === null ? '' : iso(-lastStudiedDaysAgo),
     studyStreakDays: streak,
     xp,
     achievements: [],
     dailyChallenge: null,
     testDate: testDateDays === null ? null : iso(testDateDays),
-    battleModeHistory: [],
+    battleModeHistory: (battles || []).map(([score, daysAgo]) => ({ date: iso(-daysAgo), score, topicsUsed: ['Alertness', 'MotorwayRules'] })),
     isPro: !!pro,
     proExpiresAt: pro ? iso(90) : null,
     ...(pro ? { proSource: 'comp' } : {}),
     dailyQuestionsAnswered: 0,
-    hazardPerceptionHistory: [],
+    hazardPerceptionHistory: (hazard || []).map(([score, daysAgo], i) => ({ date: iso(-daysAgo), score, maxScore: 75, passed: score >= 44, clipId: `${key}-clip-${i}` })),
     streakFreezeCount: 0,
     streakFreezeLastReplenished: '',
   };
+  out.readinessScore = readinessEstimate(out).value;
+  return out;
 }
 
 const ACCOUNTS = [
@@ -157,6 +198,8 @@ async function check(label, promise) {
 }
 
 async function main() {
+  // Required here so the fixture builders above load without server deps (tests).
+  const { createClient } = require('@supabase/supabase-js');
   const url = process.env.SUPABASE_URL;
   const target = assertSafeSeedTarget(url, { allowedHosts: parseAllowedHosts(process.env.CLEARPASS_SEED_ALLOWED_HOSTS) });
   const serviceKey = process.env.SUPABASE_SERVICE_KEY;
@@ -247,7 +290,13 @@ async function main() {
   console.log(`\n[seed] done. ${ACCOUNTS.length} accounts${target.kind === 'local' ? `, password "${LOCAL_PASSWORD}" (local only)` : ''}.`);
 }
 
-main().catch((err) => {
-  console.error(`[seed] FAILED: ${err.message || err}`);
-  process.exit(1);
-});
+// Exported for tests (scripts/lib/seedFixtures.test.mjs) and for scripts
+// that create extra synthetic accounts from the same fixtures.
+module.exports = { ACCOUNTS, TOPICS, BANK_SIZES, progress, practiceStats, LOCAL_PASSWORD };
+
+if (require.main === module) {
+  main().catch((err) => {
+    console.error(`[seed] FAILED: ${err.message || err}`);
+    process.exit(1);
+  });
+}

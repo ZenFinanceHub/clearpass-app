@@ -10,11 +10,16 @@ import { contentMaxWidth, minTouchTarget } from '@/src/design/tokens';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Badge, Card, Icon, ListRow, Text, type IconName } from '@/src/ui';
 import {
-  SCHEDULED_MOCKS_EMPTY, SCHEDULED_TESTS_KEY, parseScheduledMocks, scheduledMockList, testDateRow,
+  SCHEDULED_MOCKS_EMPTY, SCHEDULED_TESTS_KEY, parseScheduledMocks, scheduledMockList, testDateRow, testDaySubtitle,
   type ScheduledMockListRow,
 } from '@/src/scheduledMocks';
-import { LEARN_HUB, PROGRESS_LINKS, TESTS_HUB, withTapNonce, type HubEntry } from './routeMap';
+import { LEARN_HUB, PROGRESS_LINKS, TESTS_HUB, TEST_DAY_ENTRY, withTapNonce, type HubEntry } from './routeMap';
 import { TOPIC_PICKER_PARAM, topicRevisionList, type TopicRevisionItem } from './topicRevision';
+import { answeredTodayFrom, practiceQuestionsLeft, FREE_QUESTION_LIMIT } from '@/src/freeAllowance';
+import { hasFreeMockLeft } from '@/src/conversion';
+
+/** UX-R item 7: what is locked or limited, shown on the row before it is tapped (display only; no new gating). */
+type RowStatus = { label: string; tone: 'gold' | 'neutral' | 'success'; locked?: boolean };
 
 /**
  * ClearPass 2.0 hub screens (ui_v2 only). Presentation only: every entry
@@ -26,7 +31,7 @@ function go(route: string) {
   router.push(withTapNonce(route, Date.now()) as never);
 }
 
-function HubRow({ entry, disabledNote, onPress, expanded }: { entry: HubEntry; disabledNote?: string | null; onPress?: () => void; expanded?: boolean }) {
+function HubRow({ entry, disabledNote, onPress, expanded, status }: { entry: HubEntry; disabledNote?: string | null; onPress?: () => void; expanded?: boolean; status?: RowStatus | null }) {
   const { colors, radii } = useDesignTheme();
   const disabled = !!disabledNote;
   return (
@@ -34,7 +39,7 @@ function HubRow({ entry, disabledNote, onPress, expanded }: { entry: HubEntry; d
       onPress={disabled ? undefined : (onPress ?? (() => go(entry.route)))}
       disabled={disabled}
       accessibilityRole="button"
-      accessibilityLabel={`${entry.title}. ${disabledNote ?? entry.subtitle}`}
+      accessibilityLabel={`${entry.title}. ${disabledNote ?? entry.subtitle}${status ? `. ${status.label}` : ''}`}
       accessibilityState={expanded === undefined ? { disabled } : { disabled, expanded }}
       testID={`hub-${entry.id}`}
       style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
@@ -50,7 +55,13 @@ function HubRow({ entry, disabledNote, onPress, expanded }: { entry: HubEntry; d
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text variant="bodyStrong" weight={700} color={disabled ? 'secondary' : 'primary'}>{entry.title}</Text>
-        <Text variant="bodySmall" color="secondary">{disabledNote ?? entry.subtitle}</Text>
+        {/* secondaryOnTint: rows tint to bg.subtle on hover, where text.secondary is 4.35:1. */}
+        <Text variant="bodySmall" color="secondaryOnTint">{disabledNote ?? entry.subtitle}</Text>
+        {status && !disabled ? (
+          <View style={{ marginTop: 4 }} testID={`hub-${entry.id}-status`}>
+            <Badge label={status.label} tone={status.tone} icon={status.locked ? 'lock-closed' : undefined} />
+          </View>
+        ) : null}
       </View>
       {!disabled && <Icon name={expanded === undefined ? 'chevron-forward' : expanded ? 'chevron-up' : 'chevron-down'} size={18} color={colors.text.secondary} />}
     </Pressable>
@@ -129,7 +140,7 @@ function TopicPicker({ topics }: { topics: TopicRevisionItem[] | null }) {
           >
             <Text variant="body" weight={600} style={{ flex: 1, minWidth: 0 }}>{t.name}</Text>
             {t.weakest ? <Badge label="Weakest" tone="gold" /> : null}
-            <Text variant="bodySmall" color="secondary">{scoreText}</Text>
+            <Text variant="bodySmall" color="secondaryOnTint">{scoreText}</Text>
             <Icon name="chevron-forward" size={16} color={colors.text.secondary} />
           </Pressable>
         );
@@ -144,6 +155,7 @@ export function LearnHubV2() {
   const revise = params[TOPIC_PICKER_PARAM];
   const [pickerOpen, setPickerOpen] = useState(false);
   const [topics, setTopics] = useState<TopicRevisionItem[] | null>(null);
+  const [practiceStatus, setPracticeStatus] = useState<RowStatus | null>(null);
 
   // Home's "Choose another topic" opens the Learn tab with the picker open.
   // Clear the param so the next link from Home opens it again.
@@ -156,7 +168,13 @@ export function LearnHubV2() {
   // Read-only: the existing local topic scores, refreshed each time Learn is shown.
   useFocusEffect(useCallback(() => {
     void loadUserProgress()
-      .then((p) => setTopics(topicRevisionList(p?.topicScores as Record<string, number> | undefined)))
+      .then((p) => {
+        setTopics(topicRevisionList(p?.topicScores as Record<string, number> | undefined));
+        const left = practiceQuestionsLeft(p?.isPro ?? false, answeredTodayFrom(p, new Date().toISOString().split('T')[0]));
+        setPracticeStatus(left === null ? null : left === 0
+          ? { label: `0 of ${FREE_QUESTION_LIMIT} free left today`, tone: 'gold', locked: true }
+          : { label: `${left} of ${FREE_QUESTION_LIMIT} free left today`, tone: 'neutral' });
+      })
       .catch(() => setTopics(topicRevisionList(null)));
   }, []));
 
@@ -164,7 +182,7 @@ export function LearnHubV2() {
   const row = (e: HubEntry) =>
     e.id === 'topic-revision'
       ? <HubRow key={e.id} entry={e} expanded={pickerOpen} onPress={() => setPickerOpen((o) => !o)} />
-      : <HubRow key={e.id} entry={e} disabledNote={isOffline && e.onlineOnly ? 'Requires internet' : null} />;
+      : <HubRow key={e.id} entry={e} disabledNote={isOffline && e.onlineOnly ? 'Requires internet' : null} status={e.id === 'practice' ? practiceStatus : null} />;
   return (
     <HubShell title="Learn" subtitle="Everything you need to pass" testID="learn-hub">
       <HubGrid>{pick(['practice', 'topic-revision', 'ask-pip']).map(row)}</HubGrid>
@@ -194,13 +212,24 @@ export function TestsHubV2() {
   const [recent, setRecent] = useState<RecentResult[] | null>(null);
   const [scheduled, setScheduled] = useState<ScheduledMockListRow[] | null>(null);
   const [testDate, setTestDate] = useState<ReturnType<typeof testDateRow>>(null);
+  const [mockStatus, setMockStatus] = useState<Record<string, RowStatus | null>>({});
   useFocusEffect(useCallback(() => {
     // Read-only: the scheduled mocks Home already stores on the device, and the test date.
     void AsyncStorage.getItem(SCHEDULED_TESTS_KEY)
       .then((raw) => setScheduled(scheduledMockList(parseScheduledMocks(raw))))
       .catch(() => setScheduled([]));
     void loadUserProgress()
-      .then((p) => setTestDate(testDateRow(p?.testDate ?? null)))
+      .then((p) => {
+        setTestDate(testDateRow(p?.testDate ?? null));
+        // Same rule as the Mock screen: free learners get one free Quick Mock; Standard is Pro.
+        if (p?.isPro) { setMockStatus({}); return; }
+        const pro: RowStatus = { label: 'Pro', tone: 'gold', locked: true };
+        setMockStatus({
+          'full-mock': pro,
+          'quick-mock': hasFreeMockLeft(p) ? { label: '1 free try', tone: 'success' } : { label: 'Free try used · Pro', tone: 'gold', locked: true },
+          hazard: pro,
+        });
+      })
       .catch(() => setTestDate(null));
   }, []));
   useFocusEffect(useCallback(() => {
@@ -223,9 +252,13 @@ export function TestsHubV2() {
     <HubShell title="Tests" subtitle="Practise under real test conditions" testID="tests-hub">
       <HubGrid>
         {TESTS_HUB.map((e) => (
-          <HubRow key={e.id} entry={e} disabledNote={isWeb && e.nativeOnly ? 'Available in the iOS and Android app' : null} />
+          <HubRow key={e.id} entry={e} disabledNote={isWeb && e.nativeOnly ? 'Available in the iOS and Android app' : null} status={mockStatus[e.id] ?? null} />
         ))}
       </HubGrid>
+      {/* UX-R 16 option 1: Test Day Mode, personalised within 7 days of the test. */}
+      <View style={{ marginTop: 10, flexDirection: 'row' }}>
+        <HubRow entry={{ ...TEST_DAY_ENTRY, subtitle: testDaySubtitle(testDate?.daysLeft) }} />
+      </View>
       <SectionTitle>{'Scheduled mocks'}</SectionTitle>
       <Card padding={8} testID="scheduled-mocks">
         {scheduled === null ? (

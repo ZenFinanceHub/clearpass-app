@@ -1,20 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Modal, Pressable, TextInput, View } from 'react-native';
-import { testDateError } from '@/src/testDateRules';
+import { parseDdMmYyyy, testDateError } from '@/src/testDateRules';
 import { useDesignTheme } from '@/src/design';
 import { Button, Text } from '@/src/ui';
 
-/** DD/MM/YYYY -> ISO, same parsing as the current Home's date modal. */
-export function parseDdMmYyyy(input: string): string | null {
-  const m = input.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-  if (!m) return null;
-  const day = parseInt(m[1]!, 10);
-  const month = parseInt(m[2]!, 10) - 1;
-  const year = parseInt(m[3]!, 10);
-  const d = new Date(year, month, day);
-  if (isNaN(d.getTime()) || d.getMonth() !== month) return null;
-  return d.toISOString();
-}
+/** Shared with onboarding and /auth/testdate (D25). Re-exported for existing importers. */
+export { parseDdMmYyyy };
 
 /** Test-date editor for the ui_v2 Home: same validation (testDateError) as today. */
 export function TestDateModal({ visible, initial, onClose, onSave }: {

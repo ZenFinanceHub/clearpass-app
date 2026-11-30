@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { logFunnelEvent } from '@/src/funnel';
 import {
   KeyboardAvoidingView,
@@ -14,7 +14,8 @@ import {
 import { router, useLocalSearchParams } from 'expo-router';
 import { supabase } from '@/src/supabase';
 import { loadUserProgress, saveUserProgress } from '@/src/storage';
-import { testDateError } from '@/src/testDateRules';
+import { parseDdMmYyyy, testDateError } from '@/src/testDateRules';
+import { useOnboardingTheme, type OnboardingTheme } from '@/src/design/useOnboardingTheme';
 
 // Inserts '/' immediately after the 2nd and 4th digit, as they're typed —
 // '12' becomes '12/' the instant the 2nd digit lands, not on the next one.
@@ -53,17 +54,6 @@ function formatDateInput(raw: string, previousFormatted: string): string {
   return insertDateSeparators(digits);
 }
 
-function parseDdMmYyyy(input: string): string | null {
-  const match = input.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-  if (!match) return null;
-  const day   = parseInt(match[1], 10);
-  const month = parseInt(match[2], 10) - 1;
-  const year  = parseInt(match[3], 10);
-  const d = new Date(year, month, day);
-  if (isNaN(d.getTime()) || d.getMonth() !== month) return null;
-  return d.toISOString();
-}
-
 async function saveTestDate(isoDate: string) {
   const { data: { user } } = await supabase.auth.getUser();
   if (user) {
@@ -82,6 +72,8 @@ function finishOnboarding() {
 
 export default function TestDateScreen() {
   const params = useLocalSearchParams<{ pendingInstructor?: string }>();
+  const styles = useStyles(true);
+  const { reduceMotion } = useOnboardingTheme(true);
   const [dateInput, setDateInput] = useState('');
   const [error, setError]         = useState('');
   const [saving, setSaving]       = useState(false);
@@ -134,7 +126,7 @@ export default function TestDateScreen() {
             value={dateInput}
             onChangeText={(t) => { setDateInput(formatDateInput(t, dateInput)); setError(''); }}
             placeholder="DD/MM/YYYY"
-            placeholderTextColor="#374151"
+            placeholderTextColor={styles.placeholder.color}
             keyboardType="number-pad"
             maxLength={10}
           />
@@ -155,7 +147,7 @@ export default function TestDateScreen() {
         </TouchableOpacity>
       </ScrollView>
 
-      <Modal visible={showPendingModal} transparent animationType="fade" onRequestClose={() => setShowPendingModal(false)}>
+      <Modal visible={showPendingModal} transparent animationType={reduceMotion ? 'none' : 'fade'} onRequestClose={() => setShowPendingModal(false)}>
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>{'Instructor request pending'}</Text>
@@ -183,8 +175,17 @@ export default function TestDateScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#0A0A0F' },
+/** UX-R item 10: one onboarding theme (Dark Mode, High Contrast, Cream, Large Text, Dyslexia Font). */
+function useStyles(legacyDarkScreen: boolean) {
+  const t = useOnboardingTheme(legacyDarkScreen);
+  return useMemo(() => makeStyles(t), [t]);
+}
+
+function makeStyles({ p, fs, fontFamily, letterSpacing, hairline }: OnboardingTheme) {
+  const f = { fontFamily, letterSpacing };
+  return StyleSheet.create({
+  placeholder: { color: p.placeholder },
+  container: { flex: 1, backgroundColor: p.bg },
   inner: {
     flexGrow: 1,
     paddingHorizontal: 28,
@@ -194,42 +195,44 @@ const styles = StyleSheet.create({
   },
 
   emoji: { fontSize: 64, marginBottom: 20 },
-  title: { fontSize: 26, fontWeight: '900', color: '#F1F0FF', textAlign: 'center', marginBottom: 8 },
-  subtitle: { fontSize: 15, color: '#6B7280', textAlign: 'center', marginBottom: 40 },
+  title: { ...f, fontSize: fs(26), fontWeight: '900', color: p.text, textAlign: 'center', marginBottom: 8 },
+  subtitle: { ...f, fontSize: fs(15), color: p.textSecondary, textAlign: 'center', marginBottom: 40, lineHeight: fs(22) },
 
   form: { width: '100%', gap: 12, marginBottom: 20 },
   input: {
-    backgroundColor: '#13131A',
-    borderWidth: 1,
-    borderColor: '#1F1F2E',
+    backgroundColor: p.card,
+    borderWidth: Math.max(1.5, hairline),
+    borderColor: p.inputBorder,
     borderRadius: 12,
     padding: 14,
-    color: '#F1F0FF',
-    fontSize: 18,
+    color: p.text,
+    fontSize: fs(18),
     fontWeight: '600',
     letterSpacing: 2,
     textAlign: 'center',
+    fontFamily,
   },
-  errorText: { fontSize: 13, color: '#F87171', textAlign: 'center' },
+  errorText: { ...f, fontSize: fs(13), color: p.error, textAlign: 'center' },
   saveBtn: {
-    backgroundColor: '#7B5EA7',
+    backgroundColor: p.primary,
     borderRadius: 14,
     paddingVertical: 16,
     alignItems: 'center',
     marginTop: 8,
   },
   saveBtnDisabled: { opacity: 0.6 },
-  saveBtnText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
+  saveBtnText: { ...f, color: p.onPrimary, fontSize: fs(16), fontWeight: '700' },
 
   skipLink: { paddingVertical: 12 },
-  skipText: { fontSize: 14, color: '#4B5563', textDecorationLine: 'underline' },
+  skipText: { ...f, fontSize: fs(14), color: p.link, textDecorationLine: 'underline' },
 
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center', padding: 24 },
-  modalCard: { width: '100%', maxWidth: 360, backgroundColor: '#13131A', borderRadius: 16, padding: 20, gap: 12 },
-  modalTitle: { fontSize: 17, fontWeight: '800', color: '#F1F0FF' },
-  modalBody: { fontSize: 14, color: '#9CA3AF', lineHeight: 20 },
-  modalPrimaryBtn: { backgroundColor: '#7B5EA7', borderRadius: 12, paddingVertical: 14, alignItems: 'center' },
-  modalPrimaryBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
+  modalOverlay: { flex: 1, backgroundColor: p.overlay, alignItems: 'center', justifyContent: 'center', padding: 24 },
+  modalCard: { width: '100%', maxWidth: 360, backgroundColor: p.card, borderRadius: 16, padding: 20, gap: 12, borderWidth: hairline, borderColor: p.border },
+  modalTitle: { ...f, fontSize: fs(17), fontWeight: '800', color: p.text },
+  modalBody: { ...f, fontSize: fs(14), color: p.textSecondary, lineHeight: fs(20) },
+  modalPrimaryBtn: { backgroundColor: p.primary, borderRadius: 12, paddingVertical: 14, alignItems: 'center' },
+  modalPrimaryBtnText: { ...f, color: p.onPrimary, fontSize: fs(15), fontWeight: '700' },
   modalCancelBtn: { alignItems: 'center', paddingVertical: 10 },
-  modalCancelText: { fontSize: 14, fontWeight: '600', color: '#6B7280' },
-});
+  modalCancelText: { ...f, fontSize: fs(14), fontWeight: '600', color: p.link },
+  });
+}

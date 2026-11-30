@@ -1,22 +1,23 @@
-import type { BrowserContext, Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import type { FakeUser, NetworkHarness } from './harness';
+import { SUPABASE_AUTH_STORAGE_KEY, isApiUrl } from './hosts';
+import { json } from './stubs';
+import { seedLocalStorage } from './learner';
 
 /**
- * Shared harness for the ClearPass 2.0 e2e specs: a STUBBED backend and a
- * synthetic signed-in learner. Nothing here ever reaches the network:
+ * Helpers for the ClearPass 2.0 (M1) specs: a synthetic signed-in learner on
+ * top of the shared network harness (./harness, ./stubs). Nothing here ever
+ * reaches a real backend: the harness stubs every Supabase and API request,
+ * whether the export uses production or a local stack (see ./hosts), and
+ * aborts anything else. All data is made up.
  *
- *  - Specs run only against a localhost BASE_URL (isLocalBase).
- *  - stubBackend() answers EVERY non-local request inside the browser with
- *    route.fulfill(); the request is never sent. Each answered host is
- *    recorded in `contacted` so a spec can see what the app tried to reach.
- *  - seed() writes a synthetic session and synthetic local progress into
- *    localStorage before the app loads. All data is made up.
+ *  - stubBackend() configures what the stubbed Supabase / API return.
+ *  - seed() writes a synthetic session (under the storage key supabase-js
+ *    derives from the configured Supabase URL) and synthetic local progress
+ *    into localStorage before the app loads.
  */
 
-export const BASE = process.env.BASE_URL ?? '';
-export const isLocalBase = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/.test(BASE);
-export const FLAG_OFF = process.env.E2E_UI_V2 === '0';
-
-export const USER = {
+export const USER: FakeUser = {
   id: '00000000-0000-4000-8000-000000000e2e',
   aud: 'authenticated',
   role: 'authenticated',
@@ -27,6 +28,7 @@ export const USER = {
 };
 
 export const PROGRESS = {
+  // Under the 30-question mock-ready mark, so Home recommends the weakest topic.
   totalQuestionsAnswered: 25,
   totalCorrect: 18,
   studyStreakDays: 0,
@@ -36,6 +38,8 @@ export const PROGRESS = {
   hazardPerceptionHistory: [],
 };
 
+export const PIP_REPLY = 'Synthetic Pip reply.';
+
 export interface StubOptions {
   /** Fields merged into the user_progress.progress row the app reads (e.g. entitlement). */
   cloudProgress?: Record<string, unknown> | null;
@@ -43,35 +47,37 @@ export interface StubOptions {
   explainRequests?: unknown[];
 }
 
-export async function stubBackend(context: BrowserContext, contacted: string[], opts: StubOptions = {}) {
-  await context.route('**/*', async (route) => {
-    const req = route.request();
-    const url = new URL(req.url());
-    if (url.hostname === 'localhost' || url.hostname === '127.0.0.1') return route.continue();
-    contacted.push(url.hostname); // answered locally below; nothing is sent
-    if (url.pathname.startsWith('/auth/v1/user')) return route.fulfill({ json: USER });
-    if (url.pathname.startsWith('/api/explain')) {
-      opts.explainRequests?.push(req.postDataJSON());
-      return route.fulfill({ json: { content: [{ type: 'text', text: 'Synthetic Pip reply.' }] } });
-    }
-    if (url.pathname.startsWith('/rest/v1/')) {
-      const wantsObject = (req.headers()['accept'] ?? '').includes('vnd.pgrst.object');
-      if (url.pathname.startsWith('/rest/v1/profiles')) {
-        const row = { id: USER.id, account_type: 'learner', username: 'Synthetic' };
-        return route.fulfill({ json: wantsObject ? row : [row] });
-      }
-      if (url.pathname.startsWith('/rest/v1/user_progress') && req.method() === 'GET' && opts.cloudProgress) {
-        const row = { id: USER.id, progress: { ...PROGRESS, ...opts.cloudProgress } };
-        return route.fulfill({ json: wantsObject ? row : [row] });
-      }
-      if (wantsObject) return route.fulfill({ status: 406, json: { code: 'PGRST116', message: 'no rows' } });
-      return route.fulfill({ json: [] });
-    }
-    return route.fulfill({ json: {} });
-  });
+/** Serve the synthetic learner from the stubbed Supabase and API. */
+export function stubBackend(network: NetworkHarness, opts: StubOptions = {}): void {
+  network.assertStubbedBackend('stubBackend');
+  network.authUser = USER;
+  network.db.profiles = [{ id: USER.id, account_type: 'learner', username: 'Synthetic' }];
+  if (opts.cloudProgress) {
+    network.db.user_progress = [{ id: USER.id, progress: { ...PROGRESS, ...opts.cloudProgress } }];
+  }
+  network.pipReply = PIP_REPLY;
+  const explain = opts.explainRequests;
+  if (explain) {
+    network.stub({
+      name: 'explain-recorder',
+      match: (url, request) => isApiUrl(url) && url.pathname === '/api/explain' && request.method() === 'POST',
+      handle: async (route, { request, harness }) => {
+        explain.push(request.postDataJSON());
+        await json(route, 200, { content: [{ type: 'text', text: harness.pipReply }] });
+      },
+    });
+  }
 }
 
-export async function seed(page: Page, opts: { progress?: Record<string, unknown>; extra?: Record<string, string> } = {}) {
+/** Synthetic session + onboarding flag + local progress, written before the app boots. */
+export async function seed(
+  page: Page,
+  network: NetworkHarness,
+  opts: { progress?: Record<string, unknown>; extra?: Record<string, string> } = {},
+): Promise<void> {
+  network.assertStubbedBackend('seed (synthetic session)');
+  // The stubbed /auth/v1/user must agree with the seeded session.
+  network.authUser = USER;
   const session = {
     access_token: 'synthetic-access-token',
     refresh_token: 'synthetic-refresh-token',
@@ -80,19 +86,16 @@ export async function seed(page: Page, opts: { progress?: Record<string, unknown
     expires_at: Math.floor(Date.now() / 1000) + 3600 * 24 * 365,
     user: USER,
   };
-  const progress = { ...PROGRESS, ...(opts.progress ?? {}) };
-  await page.addInitScript(([s, p, x]) => {
-    if (sessionStorage.getItem('__seeded')) return;
-    sessionStorage.setItem('__seeded', '1');
-    localStorage.setItem('sb-secavejbaapapvvqbwed-auth-token', s);
-    localStorage.setItem('@clearpass/hasSeenOnboarding', 'true');
-    localStorage.setItem('@clearpass/user_progress', p);
-    for (const [k, v] of Object.entries(JSON.parse(x) as Record<string, string>)) localStorage.setItem(k, v);
-  }, [JSON.stringify(session), JSON.stringify(progress), JSON.stringify(opts.extra ?? {})] as const);
+  await seedLocalStorage(page, {
+    [SUPABASE_AUTH_STORAGE_KEY]: JSON.stringify(session),
+    '@clearpass/hasSeenOnboarding': 'true',
+    '@clearpass/user_progress': JSON.stringify({ ...PROGRESS, ...(opts.progress ?? {}) }),
+    ...(opts.extra ?? {}),
+  });
 }
 
 /** A fresh device queues the existing celebration modals: dismiss them. */
-export async function dismissCelebrations(page: Page) {
+export async function dismissCelebrations(page: Page): Promise<void> {
   for (let i = 0; i < 10; i++) {
     const btn = page.getByText('Continue', { exact: true }).first();
     if (!(await btn.isVisible().catch(() => false))) break;

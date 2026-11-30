@@ -1,6 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Question, UserProgress, TopicCategory } from '@clearpass/core';
-import { SpacedRepetitionState } from './spacedRepetition';
+import type { PracticeStats, Question, UserProgress } from '@clearpass/core';
+import type { SpacedRepetitionState } from './spacedRepetition';
+import {
+  mergePracticeStats, passProbabilityForLearner, practiceStatsChanged, practiceStatsFromReviews,
+} from './readinessData';
+import { saveUserProgress } from './storage';
 
 const PP_KEY = '@clearpass/pass_probability';
 
@@ -36,90 +40,62 @@ async function storePassProbability(probability: number): Promise<void> {
   await AsyncStorage.setItem(PP_KEY, JSON.stringify({ probability, calculatedAt: new Date().toISOString() }));
 }
 
+// One topic lookup per question bank (allQuestions is a module constant).
+let topicIndex: { bank: Question[]; map: Map<string, string> } | null = null;
+export function topicLookup(allQuestions: Question[]): (id: string) => string | undefined {
+  if (!topicIndex || topicIndex.bank !== allQuestions) {
+    const map = new Map<string, string>();
+    for (const q of allQuestions) map.set(q.id, q.topicCategory);
+    topicIndex = { bank: allQuestions, map };
+  }
+  const { map } = topicIndex;
+  return (id) => map.get(id);
+}
+
+/**
+ * Pass probability (formula, weights and cap unchanged: src/readinessData.ts).
+ * Practice Accuracy and Topic Coverage come from the synced summary
+ * (progress.practiceStats) merged with this device's spaced-repetition
+ * state, so a new device or a sign-out no longer resets them to 0%.
+ */
 export function calculatePassProbability(
   progress: UserProgress,
   srState: SpacedRepetitionState,
   allQuestions: Question[],
 ): Omit<PassProbabilityResult, 'trend'> {
-  // --- Mock score (weight 0.4) ---
-  // Weighted avg of last 3 mocks, most recent gets double weight. Pass mark = 43/50 = 86%.
-  const recent = [...progress.mockTestHistory]
-    .sort((a, b) => new Date(b.takenAt).getTime() - new Date(a.takenAt).getTime())
-    .slice(0, 3);
+  return passProbabilityForLearner(progress, srState.reviews, topicLookup(allQuestions));
+}
 
-  let mockScore = 0;
-  if (recent.length > 0) {
-    let weightedSum = 0;
-    let totalWeight = 0;
-    recent.forEach((r, i) => {
-      const w = i === 0 ? 2 : 1;
-      weightedSum += (r.score / 50) * w;
-      totalWeight += w;
-    });
-    mockScore = Math.min(100, Math.round(((weightedSum / totalWeight) * 100) / 86 * 100));
-  }
+/**
+ * The synced summary merged with this device's spaced-repetition state, or
+ * null when the device adds nothing (no save needed). Callers that hold
+ * cloud progress save it, so history recorded on this device before the
+ * summary existed reaches the learner's other devices.
+ */
+export function mergedPracticeStats(
+  progress: UserProgress,
+  srState: SpacedRepetitionState,
+  allQuestions: Question[],
+): PracticeStats | null {
+  const merged = mergePracticeStats(progress.practiceStats, practiceStatsFromReviews(srState.reviews, topicLookup(allQuestions)));
+  return practiceStatsChanged(progress.practiceStats, merged) ? merged : null;
+}
 
-  // --- Accuracy score (weight 0.3) ---
-  // SR overall accuracy; target 75%. Scale down if fewer than 50 questions reviewed.
-  const reviews = Object.values(srState.reviews);
-  let accuracyScore = 0;
-  if (reviews.length > 0) {
-    const totalAnswered = reviews.reduce((s, r) => s + r.totalReviews, 0);
-    const totalCorrect  = reviews.reduce((s, r) => s + r.correctReviews, 0);
-    const accuracy = totalAnswered > 0 ? totalCorrect / totalAnswered : 0;
-    const scaled = Math.min(100, Math.round((accuracy / 0.75) * 100));
-    const volumeFactor = Math.min(1, reviews.length / 50);
-    accuracyScore = Math.round(scaled * volumeFactor);
-  }
-
-  // --- Coverage score (weight 0.2) ---
-  // Topics with 10+ distinct questions reviewed out of 14 total.
-  const topicMap = new Map<string, TopicCategory>();
-  for (const q of allQuestions) topicMap.set(q.id, q.topicCategory);
-
-  const topicCounts = new Map<TopicCategory, number>();
-  for (const r of reviews) {
-    const t = topicMap.get(r.questionId);
-    if (t) topicCounts.set(t, (topicCounts.get(t) ?? 0) + 1);
-  }
-  const covered = (Object.values(TopicCategory) as TopicCategory[])
-    .filter(t => (topicCounts.get(t) ?? 0) >= 10).length;
-  const coverageScore = Math.round((covered / 14) * 100);
-
-  // --- Consistency score (weight 0.1) ---
-  const streak = progress.studyStreakDays ?? 0;
-  const consistencyScore = streak >= 7 ? 100 : streak >= 3 ? 50 : 0;
-
-  // --- Weighted total, capped at 95 ---
-  const probability = Math.min(
-    95,
-    Math.round(0.4 * mockScore + 0.3 * accuracyScore + 0.2 * coverageScore + 0.1 * consistencyScore),
-  );
-
-  const breakdown = { mockScore, accuracyScore, coverageScore, consistencyScore };
-
-  const keys = Object.keys(breakdown) as (keyof typeof breakdown)[];
-  const weakestKey = keys.reduce((a, b) => breakdown[a] <= breakdown[b] ? a : b);
-
-  const areaLabels: Record<keyof typeof breakdown, string> = {
-    mockScore:        'Mock Tests',
-    accuracyScore:    'Practice Accuracy',
-    coverageScore:    'Topic Coverage',
-    consistencyScore: 'Study Streak',
-  };
-  const recommendations: Record<keyof typeof breakdown, string> = {
-    mockScore:        'Take a full mock test to improve your score prediction',
-    accuracyScore:    'Review weak questions with spaced repetition sessions',
-    coverageScore:    'Practice questions from untouched topic areas',
-    consistencyScore: 'Study daily to build your streak and retention',
-  };
-
-  return {
-    probability,
-    breakdown,
-    weakestArea:    areaLabels[weakestKey],
-    recommendation: recommendations[weakestKey],
-  };
+/**
+ * Uploads this device's practice history into the synced summary when it
+ * holds answers the summary doesn't (learners who practised before
+ * practiceStats existed). Best effort; returns the progress to use.
+ */
+export async function syncPracticeStatsFromDevice(
+  progress: UserProgress,
+  srState: SpacedRepetitionState,
+  allQuestions: Question[],
+): Promise<UserProgress> {
+  const merged = mergedPracticeStats(progress, srState, allQuestions);
+  if (!merged) return progress;
+  const next = { ...progress, practiceStats: merged };
+  try { await saveUserProgress(next); } catch {}
+  return next;
 }
 
 export async function computeAndSavePassProbability(

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View as V2View } from 'react-native';
 import { uiV2 } from '@/src/uiFlags';
 import { ProgressLinksV2 } from '@/src/nav/HubScreens';
@@ -15,7 +15,8 @@ import {
   View,
 } from 'react-native';
 import { supabase } from '@/src/supabase';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
+import { paywallHref } from '@/src/paywallNav';
 import { Alert } from '@/src/CrossPlatformAlert';
 import {
   ACHIEVEMENTS,
@@ -29,23 +30,11 @@ import { TOPIC_BADGES, type TopicBadge } from '@/src/badges';
 import { getComparativeStats } from '@/src/analytics';
 import { useTheme } from '@/src/theme';
 import { Colors } from '@/src/constants/theme';
+import { Icon } from '@/src/ui/Icon';
+import { pick, readinessCopy } from '@/src/readinessCopy';
+import { goalDate, headlineReadiness, learnerReadiness } from '@/src/readinessData';
+import { topicMasteryRows } from '@/src/topicLabels';
 
-const TOPIC_LABELS: Record<TopicCategory, string> = {
-  [TopicCategory.Alertness]: 'Alertness',
-  [TopicCategory.Attitude]: 'Attitude',
-  [TopicCategory.SafetyAndYourVehicle]: 'Safety and Your Vehicle',
-  [TopicCategory.SafetyMargins]: 'Safety Margins',
-  [TopicCategory.HazardAwareness]: 'Hazard Awareness',
-  [TopicCategory.VulnerableRoadUsers]: 'Vulnerable Road Users',
-  [TopicCategory.OtherTypes]: 'Other Types of Vehicle',
-  [TopicCategory.VehicleHandling]: 'Vehicle Handling',
-  [TopicCategory.MotorwayRules]: 'Motorway Rules',
-  [TopicCategory.RulesOfTheRoad]: 'Rules of the Road',
-  [TopicCategory.RoadAndTrafficSigns]: 'Road and Traffic Signs',
-  [TopicCategory.DocumentsAndRegulations]: 'Documents and Regulations',
-  [TopicCategory.AccidentsAndEmergencies]: 'Accidents and Emergencies',
-  [TopicCategory.VehicleLoading]: 'Vehicle Loading',
-};
 
 type PassStory = {
   id: string;
@@ -77,12 +66,6 @@ function bestScore(history: MockTestResult[]): string {
   return `${Math.max(...history.map((r) => r.score))} / 50`;
 }
 
-function goalDate(): string {
-  const d = new Date();
-  d.setDate(d.getDate() + 56);
-  return `${d.getDate()} ${MONTH_NAMES[d.getMonth()]} ${d.getFullYear()}`;
-}
-
 function barColor(pct: number): string {
   if (pct >= 80) return Colors.indigo;
   if (pct >= 50) return '#F59E0B';
@@ -93,9 +76,51 @@ function getRank(score: number): { label: string; color: string } {
   if (score >= 80) return { label: 'Test Ready!', color: '#B45309' };
   if (score >= 60) return { label: 'Advanced', color: Colors.indigo };
   if (score >= 40) return { label: 'Intermediate', color: Colors.indigo };
-  if (score >= 20) return { label: 'Improving', color: '#3B82F6' };
-  return { label: 'Learner', color: '#9CA3AF' };
+  // UX-R round 2: #3B82F6 and #9CA3AF were 3.7:1 and 2.5:1 on white.
+  if (score >= 20) return { label: 'Improving', color: '#2563EB' };
+  return { label: 'Learner', color: '#6B7280' };
 }
+
+/**
+ * UX-R round 2 (Task 3). This screen hard-coded light surfaces, so in Dark
+ * Mode the Topic Mastery names, stat values and achievement text were white
+ * on white (only the coloured bars and percentages showed). Plain light keeps
+ * the existing look; Dark Mode and High Contrast use the theme tokens.
+ */
+type ProgressPalette = ReturnType<typeof buildProgressPalette>;
+function buildProgressPalette(theme: ReturnType<typeof useTheme>) {
+  const c = theme.colors;
+  const hair = theme.highContrast ? { borderWidth: theme.strokes.hairline } : null;
+  return {
+    c,
+    card: { backgroundColor: c.bg.card, borderColor: c.border.default, ...hair },
+    cardBg: { backgroundColor: c.bg.card },
+    lockedCard: { backgroundColor: c.bg.subtle, borderColor: c.border.default, ...hair },
+    subtle: { backgroundColor: c.bg.subtle },
+    track: { backgroundColor: c.chart.track },
+    text: { color: c.text.primary },
+    sub: { color: c.text.secondary },
+    subOnTint: { color: c.text.secondaryOnTint },
+    brand: { color: c.text.brand },
+  };
+}
+function useProgressPalette(): ProgressPalette | null {
+  const theme = useTheme();
+  return theme.isDark || theme.highContrast ? buildProgressPalette(theme) : null;
+}
+
+type Tone = 'good' | 'ok' | 'bad' | 'brand' | 'muted';
+/** Status text colour: AA on white / light tints, or the theme's status token. */
+function toneColor(tone: Tone, p: ProgressPalette | null): string {
+  if (p) {
+    const s = p.c.status;
+    return tone === 'good' ? s.success : tone === 'ok' ? s.warning : tone === 'bad' ? s.error : tone === 'brand' ? p.c.text.brand : p.c.text.secondary;
+  }
+  return tone === 'good' ? '#047857' : tone === 'ok' ? '#B45309' : tone === 'bad' ? '#B91C1C' : tone === 'brand' ? Colors.indigo : '#4B5563';
+}
+const scoreTone = (v: number): Tone => (v >= 70 ? 'good' : v >= 45 ? 'ok' : 'bad');
+/** Topic % text (bars keep barColor): #F59E0B and #EF4444 were 2.1:1 and 3.8:1 on white. */
+const topicTone = (pct: number): Tone => (pct >= 80 ? 'brand' : pct >= 50 ? 'ok' : 'bad');
 
 const DISPLAY_ACHIEVEMENTS = ACHIEVEMENTS.filter((a) => !a.id.endsWith('_eligible'));
 
@@ -112,6 +137,7 @@ function ProgressScreen() {
   const [loaded,   setLoaded]   = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const theme = useTheme();
+  const p = useProgressPalette();
 
   useEffect(() => {
     void (async () => {
@@ -157,8 +183,28 @@ function ProgressScreen() {
     })();
   }, []);
 
+  // Tabs stay mounted: without this, coming back after a practice session or
+  // mock showed the stats and achievements from the first visit (badges still
+  // LOCKED right after their celebration). The first focus is the load above.
+  const firstFocusRef = useRef(true);
+  useFocusEffect(
+    useCallback(() => {
+      if (firstFocusRef.current) {
+        firstFocusRef.current = false;
+        return;
+      }
+      void reloadStats();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []),
+  );
+
   async function handleRefresh() {
     setRefreshing(true);
+    await reloadStats();
+    setRefreshing(false);
+  }
+
+  async function reloadStats() {
     try {
       const [p, sr, history, acc, mastered] = await Promise.all([
         loadUserProgress(),
@@ -177,14 +223,13 @@ function ProgressScreen() {
         setPassProb(prob);
       }
     } catch {}
-    setRefreshing(false);
   }
 
   // Routes to the paywall screen, which is the single place that decides
   // (via src/purchaseGate) whether that means Stripe Checkout or an iOS
   // coming-soon state.
   function handleUpgrade() {
-    router.push('/paywall');
+    router.push(paywallHref('general', '/(tabs)/progress') as never);
   }
 
   if (!loaded) return null;
@@ -199,21 +244,21 @@ function ProgressScreen() {
           {'Your stats will appear here'}
         </Text>
         <Text style={[styles.emptyBody, { fontSize: theme.fontSize(14), fontFamily: theme.fontFamily, letterSpacing: theme.letterSpacing, lineHeight: theme.lineHeight(22), color: theme.subTextColor }]}>
-          {'Answer a few questions and your pass probability, streaks, weak spots and badges will all show up here.'}
+          {'Answer a few questions and your readiness estimate, streaks, weak spots and badges will all show up here.'}
         </Text>
         <TouchableOpacity
-          style={styles.emptyButton}
+          style={[styles.emptyButton, p && { backgroundColor: p.c.brand.primary }]}
           onPress={() => router.push('/(tabs)/practice')}
           activeOpacity={0.85}
         >
-          <Text style={styles.emptyButtonText}>{'Start your first session →'}</Text>
+          <Text style={[styles.emptyButtonText, p && { color: p.c.text.onPrimary }]}>{'Start your first session →'}</Text>
         </TouchableOpacity>
         <TouchableOpacity
           style={styles.emptySecondary}
           onPress={() => router.push('/(tabs)/mock')}
           activeOpacity={0.8}
         >
-          <Text style={styles.emptySecondaryText}>{'Or take a full mock test'}</Text>
+          <Text style={[styles.emptySecondaryText, p?.brand]}>{'Or take a full mock test'}</Text>
         </TouchableOpacity>
       </View>
     );
@@ -223,8 +268,11 @@ function ProgressScreen() {
     .sort((a, b) => new Date(b.takenAt).getTime() - new Date(a.takenAt).getTime())
     .slice(0, 5);
 
-  const topics = Object.values(TopicCategory);
-  const rank = getRank(progress.readinessScore);
+  // D24: the rank pill and goal bar show the same readiness estimate as the
+  // card below and Home (with this device's reviews once loaded), never the
+  // retired calculateReadiness score or a stale stored value.
+  const readiness = headlineReadiness(passProb?.probability, learnerReadiness(progress).value);
+  const rank = getRank(readiness);
 
   const unlockedIds = new Set(progress.achievements ?? []);
   const unlockedCount = DISPLAY_ACHIEVEMENTS.filter((a) => unlockedIds.has(a.id)).length;
@@ -246,64 +294,65 @@ function ProgressScreen() {
       <Text style={[styles.screenTitle, { fontSize: theme.fontSize(26), fontFamily: theme.fontFamily, color: theme.textColor }]}>Your Progress</Text>
 
       {!(progress.isPro ?? false) && (
-        <TouchableOpacity style={styles.proBanner} onPress={handleUpgrade} activeOpacity={0.85}>
+        <TouchableOpacity style={[styles.proBanner, p?.cardBg]} onPress={handleUpgrade} activeOpacity={0.85}>
           <View style={styles.proBannerContent}>
-            <Text style={styles.proBannerTitle}>{trialDays ? `Try Pro free for ${trialDays} days` : 'Go Pro'}</Text>
-            <Text style={styles.proBannerSub}>Unlimited mock tests, hazard perception and questions</Text>
+            <Text style={[styles.proBannerTitle, { color: toneColor('ok', p) }]}>{trialDays ? `Try Pro free for ${trialDays} days` : 'Go Pro'}</Text>
+            <Text style={[styles.proBannerSub, p?.sub]}>Unlimited mock tests, hazard perception and questions</Text>
           </View>
-          <Text style={styles.proBannerArrow}>{'→'}</Text>
+          <Text style={[styles.proBannerArrow, { color: toneColor('ok', p) }]}>{'→'}</Text>
         </TouchableOpacity>
       )}
 
-      <View style={[styles.rankBadge, { borderColor: rank.color }]}>
-        <Text style={[styles.rankText, { color: rank.color }]}>{rank.label}</Text>
+      <View style={[styles.rankBadge, p?.cardBg, { borderColor: p ? p.c.border.strong : rank.color }]}>
+        <Text style={[styles.rankText, { color: p ? p.c.text.primary : rank.color }]}>{rank.label}</Text>
       </View>
 
-      <View style={styles.goalCard}>
-        <Text style={styles.goalCardLabel}>YOUR GOAL</Text>
-        <Text style={[styles.goalTarget, { fontSize: theme.fontSize(16), fontFamily: theme.fontFamily, color: theme.textColor }]}>Target: Pass by {goalDate()}</Text>
-        <View style={styles.goalBarTrack}>
+      <View style={[styles.goalCard, p?.card, p && { borderLeftColor: p.c.brand.primary }]}>
+        <Text style={[styles.goalCardLabel, p?.sub]}>YOUR GOAL</Text>
+        <Text style={[styles.goalTarget, { fontSize: theme.fontSize(16), fontFamily: theme.fontFamily, color: theme.textColor }]}>Target: Pass by {goalDate(progress.testDate, new Date())}</Text>
+        <View style={[styles.goalBarTrack, p?.track]}>
           <View
             style={[
               styles.goalBarFill,
-              { width: `${Math.min(progress.readinessScore, 100)}%` as any },
+              { width: `${Math.min(readiness, 100)}%` as any },
             ]}
           />
         </View>
         <Text
           style={[
             styles.goalStatus,
-            { color: progress.readinessScore >= 80 ? Colors.indigo : '#6B7280' },
+            { color: toneColor(readiness >= 80 ? 'brand' : 'muted', p) },
           ]}
+          testID="progress-goal-status"
         >
-          {progress.readinessScore >= 80
-            ? "You're ready to book your test!"
-            : "Keep practising - you're getting there!"}
+          {readiness >= 80
+            ? pick(readinessCopy.progress.readyToBook, uiV2)
+            : pick(readinessCopy.progress.keepGoing, uiV2)}
         </Text>
       </View>
 
       <View style={styles.statGrid}>
-        <View style={[styles.statCard, styles.statQuestions]}>
+        <View style={[styles.statCard, p?.card, styles.statQuestions]}>
           <Text style={styles.statEmoji}>{'📝'}</Text>
-          <Text style={styles.statValue}>{progress.totalQuestionsAnswered}</Text>
-          <Text style={styles.statLabel}>{'Questions\nAnswered'}</Text>
+          <Text style={[styles.statValue, p?.text]}>{progress.totalQuestionsAnswered}</Text>
+          <Text style={[styles.statLabel, p?.sub]}>{'Questions\nAnswered'}</Text>
         </View>
-        <View style={[styles.statCard, styles.statMocks]}>
+        <View style={[styles.statCard, p?.card, styles.statMocks]}>
           <Text style={styles.statEmoji}>{'📋'}</Text>
-          <Text style={styles.statValue}>{progress.mockTestHistory.length}</Text>
-          <Text style={styles.statLabel}>{'Mock Tests\nTaken'}</Text>
+          <Text style={[styles.statValue, p?.text]}>{progress.mockTestHistory.length}</Text>
+          <Text style={[styles.statLabel, p?.sub]}>{'Mock Tests\nTaken'}</Text>
         </View>
-        <View style={[styles.statCard, styles.statStreak]}>
+        <View style={[styles.statCard, p?.card, styles.statStreak]}>
           <Text style={styles.statEmoji}>{'🔥'}</Text>
-          <Text style={styles.statValue}>{progress.studyStreakDays}</Text>
-          <Text style={styles.statLabel}>{'Day\nStreak'}</Text>
+          <Text style={[styles.statValue, p?.text]}>{progress.studyStreakDays}</Text>
+          <Text style={[styles.statLabel, p?.sub]}>{'Day\nStreak'}</Text>
         </View>
-        <View style={[styles.statCard, styles.statBest]}>
+        <View style={[styles.statCard, p?.card, styles.statBest]}>
           <Text style={styles.statEmoji}>{'🏆'}</Text>
-          <Text style={[styles.statValue, styles.statValueSmall]}>
+          <Text style={[styles.statValue, styles.statValueSmall, p?.text]}>
             {bestScore(progress.mockTestHistory)}
           </Text>
-          <Text style={styles.statLabel}>{'Best Mock\nScore'}</Text>
+          <Text style={[styles.statLabel, p?.sub]}>{'Best Mock\nScore'}</Text>
         </View>
       </View>
 
@@ -313,7 +362,7 @@ function ProgressScreen() {
 
       {sessionHistory.length > 0 && (
         <>
-          <Text style={[styles.sectionLabel, { marginHorizontal: 16, marginTop: 8, marginBottom: 8 }]}>RECENT SESSIONS</Text>
+          <Text style={[styles.sectionLabel, p?.sub, { marginHorizontal: 16, marginTop: 8, marginBottom: 8 }]}>RECENT SESSIONS</Text>
           <View style={[styles.recentSessionsCard, { backgroundColor: theme.cardColor, borderColor: theme.borderColor }]}>
             {sessionHistory.slice(0, 10).map((entry, i) => {
               const pct = entry.total > 0 ? entry.score / entry.total : 0;
@@ -344,8 +393,8 @@ function ProgressScreen() {
       />
 
       <View style={styles.achievementsHeader}>
-        <Text style={styles.sectionLabel}>ACHIEVEMENTS</Text>
-        <Text style={styles.achievementsCount}>
+        <Text style={[styles.sectionLabel, p?.sub]}>ACHIEVEMENTS</Text>
+        <Text style={[styles.achievementsCount, p?.sub]}>
           {unlockedCount}{' / '}{DISPLAY_ACHIEVEMENTS.length}{' unlocked'}
         </Text>
       </View>
@@ -363,18 +412,17 @@ function ProgressScreen() {
         ))}
       </View>
 
-      <Text style={styles.sectionLabel}>Topic Mastery</Text>
+      <Text style={[styles.sectionLabel, p?.sub]}>Topic Mastery</Text>
       <View style={styles.topicList}>
-        {topics.map((cat) => {
-          const pct = progress.topicScores[cat] ?? 0;
+        {topicMasteryRows(progress.topicScores).map(({ key: cat, label, pct }) => {
           const color = barColor(pct);
           return (
-            <View key={cat} style={styles.topicRow}>
+            <View key={cat} style={[styles.topicRow, p?.card]} testID={`progress-topic-${cat}`}>
               <View style={styles.topicHeader}>
-                <Text style={[styles.topicName, { fontSize: theme.fontSize(14), fontFamily: theme.fontFamily, color: theme.textColor }]}>{TOPIC_LABELS[cat]}</Text>
-                <Text style={[styles.topicPct, { color }]}>{pct}{'%'}</Text>
+                <Text style={[styles.topicName, { fontSize: theme.fontSize(14), fontFamily: theme.fontFamily, color: theme.textColor }]}>{label}</Text>
+                <Text style={[styles.topicPct, { color: toneColor(topicTone(pct), p) }]}>{pct}{'%'}</Text>
               </View>
-              <View style={styles.barTrack}>
+              <View style={[styles.barTrack, p?.track]}>
                 <View
                   style={[
                     styles.barFill,
@@ -390,14 +438,14 @@ function ProgressScreen() {
       {/* Pass Stories */}
       {(passStories.length > 0 || !hasOwnStory) && (
         <>
-          <Text style={styles.sectionLabel}>{'PASS STORIES'}</Text>
+          <Text style={[styles.sectionLabel, p?.sub]}>{'PASS STORIES'}</Text>
           {!hasOwnStory && (
             <TouchableOpacity
-              style={styles.shareStoryBtn}
+              style={[styles.shareStoryBtn, p && { backgroundColor: p.c.brand.primary }]}
               onPress={() => router.push('/ipassed' as any)}
               activeOpacity={0.85}
             >
-              <Text style={styles.shareStoryBtnText}>{'[*] Share your story'}</Text>
+              <Text style={[styles.shareStoryBtnText, p && { color: p.c.text.onPrimary }]}>{'⭐ Share your story'}</Text>
             </TouchableOpacity>
           )}
           {passStories.map(s => (
@@ -407,8 +455,8 @@ function ProgressScreen() {
                   {s.username ?? 'Anonymous'}
                 </Text>
                 {s.score !== null && (
-                  <View style={styles.passScoreBadge}>
-                    <Text style={styles.passScoreText}>{String(s.score)}{'/50'}</Text>
+                  <View style={[styles.passScoreBadge, p && { backgroundColor: p.c.status.successBg, borderColor: p.c.border.default }]}>
+                    <Text style={[styles.passScoreText, { color: toneColor('good', p) }]}>{String(s.score)}{'/50'}</Text>
                   </View>
                 )}
               </View>
@@ -424,29 +472,30 @@ function ProgressScreen() {
 
       {recentTests.length > 0 && (
         <>
-          <Text style={styles.sectionLabel}>Recent Mock Tests</Text>
+          <Text style={[styles.sectionLabel, p?.sub]}>Recent Mock Tests</Text>
           <View style={styles.sessionList}>
             {recentTests.map((test) => (
-              <View key={test.id} style={styles.sessionCard}>
+              <View key={test.id} style={[styles.sessionCard, p?.card]}>
                 <View style={styles.sessionRow}>
                   <View style={styles.sessionInfo}>
-                    <Text style={styles.sessionDate}>{formatDate(test.takenAt)}</Text>
-                    <Text style={styles.sessionDuration}>
+                    <Text style={[styles.sessionDate, p?.text]}>{formatDate(test.takenAt)}</Text>
+                    <Text style={[styles.sessionDuration, p?.sub]}>
                       {formatDuration(test.timeTakenSeconds)}
                     </Text>
                   </View>
                   <View style={styles.sessionRight}>
-                    <Text style={styles.sessionScore}>{test.score}{' / 50'}</Text>
+                    <Text style={[styles.sessionScore, p?.text]}>{test.score}{' / 50'}</Text>
                     <View
                       style={[
                         styles.badge,
                         test.passed ? styles.badgePass : styles.badgeFail,
+                        p && { backgroundColor: test.passed ? p.c.status.successBg : p.c.status.errorBg },
                       ]}
                     >
                       <Text
                         style={[
                           styles.badgeText,
-                          test.passed ? styles.badgePassText : styles.badgeFailText,
+                          { color: toneColor(test.passed ? 'good' : 'bad', p) },
                         ]}
                       >
                         {test.passed ? 'PASS' : 'FAIL'}
@@ -467,7 +516,7 @@ const BAR_MAX_H = 48;
 
 // ── Pass Probability Card ─────────────────────────────────────────────────────
 
-function CircularProgress({ pct }: { pct: number }) {
+function CircularProgress({ pct, p }: { pct: number; p: ProgressPalette | null }) {
   // Half-circle arc (left → top → right = 0% → 100%).
   // Uses per-side border colours on a circle clipped to its top half.
   // Grey ring is rendered inside each half-clip so it cannot be covered by
@@ -479,8 +528,8 @@ function CircularProgress({ pct }: { pct: number }) {
   //   borderRightColor → 3 o'clock sector  (67-100%)
   const clamp = Math.min(100, Math.max(0, pct));
   const color     = clamp >= 70 ? '#10B981' : clamp >= 45 ? '#F59E0B' : '#EF4444';
-  const textColor = clamp >= 70 ? '#10B981' : clamp >= 45 ? '#B45309' : '#EF4444';
-  const GREY  = '#E5E7EB';
+  const textColor = toneColor(scoreTone(clamp), p);
+  const GREY  = p ? p.c.chart.track : '#E5E7EB';
   const NONE  = 'transparent';
 
   const leftColor  = clamp > 0  ? color : NONE;
@@ -506,22 +555,24 @@ function CircularProgress({ pct }: { pct: number }) {
       </View>
       {/* Text sits below the clipped arc */}
       <View style={styles.circleTextBox}>
-        <Text style={[styles.circleNum, { color: textColor }]}>{clamp}{'%'}</Text>
-        <Text style={styles.circleNumLabel}>probability</Text>
+        <Text style={[styles.circleNum, { color: textColor }]} testID="pp-probability">{`${clamp}%`}</Text>
+        <Text style={[styles.circleNumLabel, p?.sub]}>{pick(readinessCopy.progress.gaugeLabel, uiV2)}</Text>
       </View>
     </View>
   );
 }
 
-function BreakdownBar({ label, value, color }: { label: string; value: number; color: string }) {
+function BreakdownBar({ label, value, testID, p }: { label: string; value: number; testID?: string; p: ProgressPalette | null }) {
+  const tone = scoreTone(value);
+  const fill = tone === 'good' ? '#10B981' : tone === 'ok' ? '#B45309' : '#EF4444';
   return (
     <View style={styles.bbRow}>
       <View style={styles.bbLabelRow}>
-        <Text style={styles.bbLabel}>{label}</Text>
-        <Text style={[styles.bbValue, { color }]}>{value}{'%'}</Text>
+        <Text style={[styles.bbLabel, p?.text]}>{label}</Text>
+        <Text style={[styles.bbValue, { color: toneColor(tone, p) }]} testID={testID}>{`${value}%`}</Text>
       </View>
-      <View style={styles.bbTrack}>
-        <View style={[styles.bbFill, { width: `${value}%` as any, backgroundColor: color }]} />
+      <View style={[styles.bbTrack, p?.track]}>
+        <View style={[styles.bbFill, { width: `${value}%` as any, backgroundColor: fill }]} />
       </View>
     </View>
   );
@@ -529,49 +580,63 @@ function BreakdownBar({ label, value, color }: { label: string; value: number; c
 
 function PassProbabilityCard({ result }: { result: PassProbabilityResult }) {
   const theme = useTheme();
+  const p = useProgressPalette();
   const { probability, trend, breakdown, weakestArea, recommendation } = result;
-  const trendColor  = trend === 'up' ? '#10B981' : trend === 'down' ? '#EF4444' : '#9CA3AF';
+  const trendColor  = toneColor(trend === 'up' ? 'good' : trend === 'down' ? 'bad' : 'muted', p);
   const trendArrow  = trend === 'up' ? '↑' : trend === 'down' ? '↓' : '→';
   const trendLabel  = trend === 'up' ? 'improving' : trend === 'down' ? 'declining' : 'stable';
 
   return (
-    <View style={styles.ppCard}>
+    <View style={[styles.ppCard, p?.card, p && { borderTopColor: p.c.brand.primary }]}>
       <View style={styles.ppHeader}>
-        <Text style={[styles.sectionLabel, { marginBottom: 0 }]}>PASS PROBABILITY</Text>
-        <View style={[styles.ppTrendBadge, { backgroundColor: trend === 'up' ? '#ECFDF5' : trend === 'down' ? '#FEF2F2' : '#F3F4F6' }]}>
+        <Text style={[styles.sectionLabel, p?.sub, { marginBottom: 0 }]}>{pick(readinessCopy.progress.cardTitle, uiV2)}</Text>
+        <View style={[styles.ppTrendBadge, { backgroundColor: p ? p.c.bg.card : trend === 'up' ? '#ECFDF5' : trend === 'down' ? '#FEF2F2' : '#F3F4F6' }, p && { borderWidth: 1, borderColor: p.c.border.default }]}>
           <Text style={[styles.ppTrendText, { color: trendColor }]}>{trendArrow}{' '}{trendLabel}</Text>
         </View>
       </View>
 
-      <CircularProgress pct={probability} />
+      <CircularProgress pct={probability} p={p} />
+      {uiV2 && (
+        <Text style={[styles.ppFocusRec, p?.sub, { textAlign: 'center', marginTop: 4, fontSize: theme.fontSize(12), fontFamily: theme.fontFamily }]} testID="pp-disclaimer">
+          {readinessCopy.progress.disclaimer}
+        </Text>
+      )}
 
       <View style={styles.ppBreakdown}>
         <BreakdownBar
           label="Mock Tests"
           value={breakdown.mockScore}
-          color={breakdown.mockScore >= 70 ? '#10B981' : breakdown.mockScore >= 45 ? '#B45309' : '#EF4444'}
+          testID="pp-mockScore"
+
+          p={p}
         />
         <BreakdownBar
           label="Practice Accuracy"
           value={breakdown.accuracyScore}
-          color={breakdown.accuracyScore >= 70 ? '#10B981' : breakdown.accuracyScore >= 45 ? '#B45309' : '#EF4444'}
+          testID="pp-accuracyScore"
+
+          p={p}
         />
         <BreakdownBar
           label="Topic Coverage"
           value={breakdown.coverageScore}
-          color={breakdown.coverageScore >= 70 ? '#10B981' : breakdown.coverageScore >= 45 ? '#B45309' : '#EF4444'}
+          testID="pp-coverageScore"
+
+          p={p}
         />
         <BreakdownBar
           label="Study Streak"
           value={breakdown.consistencyScore}
-          color={breakdown.consistencyScore >= 70 ? '#10B981' : breakdown.consistencyScore >= 45 ? '#B45309' : '#EF4444'}
+          testID="pp-consistencyScore"
+
+          p={p}
         />
       </View>
 
-      <View style={styles.ppFocusBox}>
-        <Text style={styles.ppFocusTitle}>What's holding you back</Text>
-        <Text style={[styles.ppFocusArea, { fontSize: theme.fontSize(15), fontFamily: theme.fontFamily }]}>{weakestArea}</Text>
-        <Text style={[styles.ppFocusRec, { fontSize: theme.fontSize(13), fontFamily: theme.fontFamily, letterSpacing: theme.letterSpacing, lineHeight: theme.lineHeight(20) }]}>{recommendation}</Text>
+      <View style={[styles.ppFocusBox, p?.subtle]}>
+        <Text style={[styles.ppFocusTitle, p?.subOnTint]}>What's holding you back</Text>
+        <Text style={[styles.ppFocusArea, p?.text, { fontSize: theme.fontSize(15), fontFamily: theme.fontFamily }]}>{weakestArea}</Text>
+        <Text style={[styles.ppFocusRec, p?.subOnTint, { fontSize: theme.fontSize(13), fontFamily: theme.fontFamily, letterSpacing: theme.letterSpacing, lineHeight: theme.lineHeight(20) }]}>{recommendation}</Text>
       </View>
     </View>
   );
@@ -579,6 +644,7 @@ function PassProbabilityCard({ result }: { result: PassProbabilityResult }) {
 
 function DueForReviewSection({ srState }: { srState: SpacedRepetitionState | null }) {
   const theme = useTheme();
+  const p = useProgressPalette();
   const today = new Date();
   const todayStr = today.toISOString().split('T')[0];
 
@@ -601,16 +667,16 @@ function DueForReviewSection({ srState }: { srState: SpacedRepetitionState | nul
     <View style={styles.srSection}>
       <Text style={[styles.sectionLabel, { color: theme.subTextColor }]}>DUE FOR REVIEW</Text>
 
-      <View style={styles.srCard}>
+      <View style={[styles.srCard, p?.card, p && { borderTopColor: p.c.brand.primary }]}>
         <View style={styles.srCardTop}>
           <View>
-            <Text style={styles.srDueCount}>{dueCount}</Text>
+            <Text style={[styles.srDueCount, p?.brand]}>{dueCount}</Text>
             <Text style={[styles.srDueLabel, { color: theme.subTextColor }]}>
               {dueCount === 1 ? 'question due today' : 'questions due today'}
             </Text>
           </View>
           <View style={styles.srCardRight}>
-            <Text style={styles.srTotalLabel}>
+            <Text style={[styles.srTotalLabel, p?.sub]}>
               {totalReviewed}{' in system'}
             </Text>
           </View>
@@ -618,11 +684,11 @@ function DueForReviewSection({ srState }: { srState: SpacedRepetitionState | nul
 
         {dueCount > 0 && (
           <TouchableOpacity
-            style={styles.srReviewBtn}
+            style={[styles.srReviewBtn, p && { backgroundColor: p.c.brand.primary }]}
             onPress={() => router.push({ pathname: '/(tabs)/practice', params: { mode: 'review' } })}
             activeOpacity={0.85}
           >
-            <Text style={styles.srReviewBtnText}>Start Review Session</Text>
+            <Text style={[styles.srReviewBtnText, p && { color: p.c.text.onPrimary }]}>Start Review Session</Text>
           </TouchableOpacity>
         )}
       </View>
@@ -635,13 +701,13 @@ function DueForReviewSection({ srState }: { srState: SpacedRepetitionState | nul
             : 0;
           return (
             <View key={date} style={styles.srBarCol}>
-              <View style={[styles.srBarTrack, { height: BAR_MAX_H }]}>
+              <View style={[styles.srBarTrack, p?.track, { height: BAR_MAX_H }]}>
                 {barH > 0 && <View style={[styles.srBarFill, { height: barH }]} />}
               </View>
               {reviewCounts[i] > 0 && (
-                <Text style={styles.srBarCount}>{reviewCounts[i]}</Text>
+                <Text style={[styles.srBarCount, p?.brand]}>{reviewCounts[i]}</Text>
               )}
-              <Text style={[styles.srBarDay, date === todayStr && styles.srBarDayToday]}>
+              <Text style={[styles.srBarDay, p?.sub, date === todayStr && styles.srBarDayToday, date === todayStr && p?.brand]}>
                 {DAY_NAMES[new Date(date + 'T00:00:00').getDay()]}
               </Text>
             </View>
@@ -661,6 +727,7 @@ function TopicBadgesSection({
 }) {
   const masteredSet = new Set(masteredTopics);
   const theme = useTheme();
+  const p = useProgressPalette();
   const earned = masteredTopics.length;
 
   async function handleBadgeTap(badge: TopicBadge, earned: boolean) {
@@ -681,15 +748,15 @@ function TopicBadgesSection({
       const msg = pct >= 80
         ? `${badge.topic}\nAccuracy: ${pct}%${platformLine}\n${qNeeded} more questions needed.`
         : `${badge.topic}\nAccuracy: ${pct}%${platformLine}\nNeed 80%+ on 20+ questions.\n${qNeeded > 0 ? qNeeded + ' more questions needed.' : 'Improve your accuracy to unlock.'}`;
-      Alert.alert(`[Locked] ${badge.badgeName}`, msg);
+      Alert.alert(`${badge.badgeName} (locked)`, msg);
     }
   }
 
   return (
     <>
       <View style={styles.badgesHeader}>
-        <Text style={styles.sectionLabel}>{'TOPIC BADGES'}</Text>
-        <Text style={styles.badgesCount}>{earned}{' / '}{TOPIC_BADGES.length}{' earned'}</Text>
+        <Text style={[styles.sectionLabel, p?.sub]}>{'TOPIC BADGES'}</Text>
+        <Text style={[styles.badgesCount, p?.sub]}>{earned}{' / '}{TOPIC_BADGES.length}{' earned'}</Text>
       </View>
       <View style={styles.badgeGrid}>
         {TOPIC_BADGES.map(badge => {
@@ -699,22 +766,22 @@ function TopicBadgesSection({
           return (
             <TouchableOpacity
               key={badge.topicCategory}
-              style={[styles.badgeCell, isEarned ? styles.badgeCellEarned : styles.badgeCellLocked]}
+              style={[styles.badgeCell, isEarned ? styles.badgeCellEarned : styles.badgeCellLocked, p && (isEarned ? { ...p.card, borderColor: p.c.brand.primary } : p.lockedCard)]}
               onPress={() => void handleBadgeTap(badge, isEarned)}
               activeOpacity={0.75}
+              accessibilityRole="button"
+              accessibilityLabel={`${badge.badgeName} badge, ${isEarned ? `earned, ${pct}%` : 'locked'}`}
             >
-              <View style={[styles.badgeIconCircle, { backgroundColor: isEarned ? Colors.indigo : '#E5E7EB' }]}>
-                <Text style={[styles.badgeCellIcon, { color: isEarned ? '#FFFFFF' : '#9CA3AF' }]}>
-                  {isEarned ? '[v]' : '[x]'}
-                </Text>
+              <View style={[styles.badgeIconCircle, { backgroundColor: isEarned ? (p ? p.c.brand.primary : Colors.indigo) : (p ? p.c.chart.track : '#E5E7EB') }]}>
+                <Icon name={isEarned ? 'checkmark' : 'lock-closed'} size={isEarned ? 14 : 12} color={isEarned ? (p ? p.c.text.onPrimary : '#FFFFFF') : (p ? p.c.text.secondaryOnTint : '#6B7280')} />
               </View>
-              <Text style={[styles.badgeCellName, { color: isEarned ? theme.textColor : '#9CA3AF' }]} numberOfLines={1}>
+              <Text style={[styles.badgeCellName, { color: isEarned ? theme.textColor : p ? p.c.text.secondaryOnTint : '#6B7280' }]} numberOfLines={1}>
                 {badge.badgeName}
               </Text>
               {isEarned ? (
-                <Text style={styles.badgeCellPct}>{pct}{'%'}</Text>
+                <Text style={[styles.badgeCellPct, p?.brand]}>{pct}{'%'}</Text>
               ) : (
-                <Text style={styles.badgeCellLockLabel}>{'[lock]'}</Text>
+                <Text style={[styles.badgeCellLockLabel, p?.subOnTint]}>{'Locked'}</Text>
               )}
             </TouchableOpacity>
           );
@@ -732,16 +799,18 @@ function AchievementCard({
   unlocked: boolean;
 }) {
   const theme = useTheme();
+  const p = useProgressPalette();
+  const tint = p ? (unlocked ? p.c.text.secondary : p.c.text.secondaryOnTint) : null;
   return (
-    <View style={[styles.achievementCard, unlocked ? styles.achievementUnlocked : styles.achievementLocked]}>
+    <View testID={`achievement-${achievement.id}-${unlocked ? 'unlocked' : 'locked'}`} style={[styles.achievementCard, unlocked ? styles.achievementUnlocked : styles.achievementLocked, p && (unlocked ? { ...p.card, borderColor: p.c.brand.primary } : p.lockedCard)]}>
       <View style={styles.achievementCardTop}>
         {unlocked ? (
           <View />
         ) : (
-          <Text style={styles.achievementLockedText}>LOCKED</Text>
+          <Text style={[styles.achievementLockedText, tint ? { color: tint } : null]}>LOCKED</Text>
         )}
-        <View style={[styles.achievementXpBadge, unlocked ? styles.achievementXpBadgeUnlocked : styles.achievementXpBadgeLocked]}>
-          <Text style={[styles.achievementXpText, unlocked ? styles.achievementXpTextUnlocked : styles.achievementXpTextLocked]}>
+        <View style={[styles.achievementXpBadge, unlocked ? styles.achievementXpBadgeUnlocked : styles.achievementXpBadgeLocked, p && { backgroundColor: p.c.bg.card, borderColor: p.c.border.default }]}>
+          <Text style={[styles.achievementXpText, unlocked ? styles.achievementXpTextUnlocked : styles.achievementXpTextLocked, p && { color: unlocked ? p.c.text.brand : p.c.text.secondary }]}>
             {'+' + achievement.xpReward + ' XP'}
           </Text>
         </View>
@@ -750,6 +819,7 @@ function AchievementCard({
         style={[
           styles.achievementTitle,
           unlocked ? styles.achievementTitleUnlocked : styles.achievementTitleLocked,
+          p && { color: unlocked ? p.c.text.primary : tint! },
           { fontFamily: theme.fontFamily, fontSize: theme.fontSize(unlocked ? 15 : 13) },
         ]}
         numberOfLines={1}
@@ -760,6 +830,7 @@ function AchievementCard({
         style={[
           styles.achievementDesc,
           unlocked ? styles.achievementDescUnlocked : styles.achievementDescLocked,
+          tint ? { color: tint } : null,
           { fontFamily: theme.fontFamily, fontSize: theme.fontSize(11), letterSpacing: theme.letterSpacing, lineHeight: theme.lineHeight(16) },
         ]}
         numberOfLines={2}
@@ -891,7 +962,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 8,
   },
-  achievementLockedText: { fontSize: 10, fontWeight: '700', color: '#9CA3AF', letterSpacing: 1 },
+  achievementLockedText: { fontSize: 10, fontWeight: '700', color: '#4B5563', letterSpacing: 1 },
   achievementXpBadge: {
     borderRadius: 6,
     paddingHorizontal: 6,
@@ -902,13 +973,13 @@ const styles = StyleSheet.create({
   achievementXpBadgeLocked: { backgroundColor: '#F3F4F6', borderColor: '#E5E7EB' },
   achievementXpText: { fontSize: 10, fontWeight: '700' },
   achievementXpTextUnlocked: { color: Colors.indigo },
-  achievementXpTextLocked: { color: '#9CA3AF' },
+  achievementXpTextLocked: { color: '#4B5563' },
   achievementTitle: { fontWeight: '700', marginBottom: 4 },
   achievementTitleUnlocked: { color: '#111827', fontSize: 15 },
-  achievementTitleLocked: { color: '#9CA3AF', fontSize: 13 },
+  achievementTitleLocked: { color: '#4B5563', fontSize: 13 },
   achievementDesc: { fontSize: 11, lineHeight: 16 },
   achievementDescUnlocked: { color: '#6B7280' },
-  achievementDescLocked: { color: '#E5E7EB' },
+  achievementDescLocked: { color: '#4B5563' },
 
   sectionLabel: {
     fontSize: 12,
@@ -1140,7 +1211,7 @@ const styles = StyleSheet.create({
   badgeCellIcon: { fontSize: 10, fontWeight: '800' },
   badgeCellName: { fontSize: 9, fontWeight: '700', textAlign: 'center' },
   badgeCellPct: { fontSize: 9, fontWeight: '600', color: Colors.indigo },
-  badgeCellLockLabel: { fontSize: 8, color: '#D1D5DB', fontWeight: '600' },
+  badgeCellLockLabel: { fontSize: 9, color: '#4B5563', fontWeight: '600' },
 
   // ── Pass Stories ─────────────────────────────────────────────────────────────
   shareStoryBtn: {

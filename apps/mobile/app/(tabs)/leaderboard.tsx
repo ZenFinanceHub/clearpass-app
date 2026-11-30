@@ -13,6 +13,7 @@ import { supabase } from '@/src/supabase';
 import { loadUserProgress, syncProgressToCloud } from '@/src/storage';
 import { useTheme } from '@/src/theme';
 import { Colors } from '@/src/constants/theme';
+import { leaderboardName } from '@/src/displayName';
 import { Pip } from '@/src/components/Pip';
 import { useFeatureUsed } from '@/src/useFeatureUsed';
 
@@ -129,7 +130,7 @@ export default function LeaderboardScreen() {
               </Text>
               <View style={styles.rowMid}>
                 <Text style={[styles.rowUsername, { fontSize: theme.fontSize(15), fontFamily: theme.fontFamily, color: theme.textColor }]} numberOfLines={1}>
-                  {entry.username}
+                  {leaderboardName(entry.username)}{isCurrentUser ? ' (you)' : ''}
                 </Text>
                 <Text style={[styles.rowLevel, { fontSize: theme.fontSize(11), fontFamily: theme.fontFamily, color: theme.subTextColor }]}>{'Level '}{level.level}{' - '}{level.label}</Text>
               </View>
@@ -216,7 +217,7 @@ const styles = StyleSheet.create({
     width: 40,
     textAlign: 'center',
   },
-  rowMid: { flex: 1 },
+  rowMid: { flex: 1, minWidth: 0 },
   rowUsername: { fontSize: 15, fontWeight: '700', color: '#111827', marginBottom: 2 },
   rowLevel: { fontSize: 11, color: '#6B7280' },
   rowRight: { alignItems: 'flex-end', gap: 4 },

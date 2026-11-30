@@ -90,7 +90,7 @@ test('journey-start threshold: < 10 answers and no mock; a mock or 10 answers en
   assert.equal(at(9).journeyStart, true);
   assert.match(at(9).journeyLine, /Answer 1 more question to/);
   assert.equal(at(10).journeyStart, false);
-  assert.equal(at(10).badge, '3% ready');
+  assert.equal(at(10).badge, 'Readiness estimate 3%'); // D23 wording
   assert.equal(at(10).journeyLine, null);
   assert.equal(at(3, [{ passed: false, score: 10, takenAt: NOW.toISOString() }]).journeyStart, false);
 });
@@ -104,7 +104,7 @@ test('established free learner: Pip advice and CTA name the same weakest topic, 
   assert.equal(vm.coach.action.route, '/(tabs)/practice?topic=HazardAwareness');
   assert.equal(vm.coach.pose, 'thinking');
   assert.equal(vm.roadmap.journeyStart, false);
-  assert.equal(vm.roadmap.badge, '40% ready');
+  assert.equal(vm.roadmap.badge, 'Readiness estimate 40%'); // D23 wording
   assert.equal(vm.streak.studiedToday, true);
   // 6 of 10 questions; topic challenge (5) fits the free limit; free mock used -> streak item.
   assert.deepEqual(vm.dailyPlan.items.map((i) => [i.id, i.done]), [['questions', false], ['challenge', false], ['streak', true]]);
@@ -249,7 +249,10 @@ test('streak at risk', () => {
 
 test('test helpers match the real free limits (drift guard)', async () => {
   const { readFile } = await import('node:fs/promises');
-  const sub = await readFile(new URL('../../src/subscription.ts', import.meta.url), 'utf8');
+  // The limit moved to the pure src/freeAllowance.ts (src/subscription.ts re-exports it).
+  const sub = await readFile(new URL('../../src/freeAllowance.ts', import.meta.url), 'utf8');
+  const reexport = await readFile(new URL('../../src/subscription.ts', import.meta.url), 'utf8');
+  assert.match(reexport, /export \{ FREE_QUESTION_LIMIT \} from '\.\/freeAllowance';/);
   const conv = await readFile(new URL('../../src/conversion.ts', import.meta.url), 'utf8');
   assert.match(sub, new RegExp(`export const FREE_QUESTION_LIMIT = ${FREE_QUESTION_LIMIT};`));
   assert.match(conv, /export const FREE_MOCK_ALLOWANCE = 1;/);

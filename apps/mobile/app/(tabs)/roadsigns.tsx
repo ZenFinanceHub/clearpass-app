@@ -31,6 +31,7 @@ import {
   generateQuiz,
 } from '@clearpass/content';
 import { Colors } from '@/src/constants/theme';
+import { Icon } from '@/src/ui/Icon';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CelebrationModal } from '@/src/components/CelebrationModal';
 import { CelebrationEvent } from '@/src/celebrations';
@@ -1036,13 +1037,58 @@ function SignVisual({ sign, size }: { sign: RoadSign; size: number }) {
   return <RectVis size={size} bc={bc} fc={fc} tc={tc} dt={dt} />;
 }
 
+// ── Screen colours ────────────────────────────────────────────────────────────
+
+/**
+ * Theme-aware colours for this screen (UX-R item 3). The road-sign reds and
+ * blues are kept on light surfaces; Dark Mode and High Contrast use the
+ * ClearPass 2.0 token equivalents, and every surface comes from the theme
+ * (the old hard-coded white cards made Dark Mode body text invisible).
+ */
+function useSignScreenColors(theme: ReturnType<typeof useTheme>) {
+  return useMemo(() => {
+    const C = theme.colors;
+    const strong = theme.isDark || theme.highContrast;
+    const onFill = (fill: 'dark' | 'light') => (fill === 'light' ? '#0A0A0F' : '#FFFFFF');
+    return {
+      C,
+      red: strong ? C.status.error : SIGN_RED,
+      blue: strong ? C.status.info : SIGN_BLUE,
+      ok: C.status.success,
+      warn: C.status.warning,
+      link: C.text.link,
+      card: theme.cardColor,
+      // Filled buttons.
+      indigoBtn: theme.highContrast ? C.brand.primary : Colors.indigo,
+      indigoBtnText: theme.highContrast ? C.text.onPrimary : '#FFFFFF',
+      redBtn: theme.highContrast ? C.status.error : SIGN_RED,
+      redBtnText: onFill(theme.highContrast && theme.isDark ? 'light' : 'dark'),
+      okBtn: C.status.success,
+      okBtnText: onFill(theme.isDark ? 'light' : 'dark'),
+      mistakeBg: strong ? C.status.warningBg : '#FFFBEB',
+      mistakeBorder: theme.highContrast ? C.border.default : SIGN_AMBER,
+      hc: theme.highContrast,
+      hairline: theme.strokes.hairline,
+    };
+  }, [theme]);
+}
+type SignScreenColors = ReturnType<typeof useSignScreenColors>;
+
 // ── Category badge ────────────────────────────────────────────────────────────
 
-function CategoryBadge({ category }: { category: SignCategory }) {
+function categoryFill(colour: string, pal: SignScreenColors): { bg: string; fg: string } {
+  // High Contrast: plain inverted badge (21:1) instead of brand fills.
+  if (pal.hc) return { bg: pal.C.text.primary, fg: pal.C.bg.card };
+  // White on amber is 2.4:1: dark text on the Road Works amber.
+  return { bg: colour, fg: colour === SIGN_AMBER ? '#111827' : '#FFFFFF' };
+}
+
+function CategoryBadge({ category, pal }: { category: SignCategory; pal: SignScreenColors }) {
   const cfg = CATEGORY_CONFIGS.find((c) => c.value === category)!;
+  const fill = categoryFill(cfg.colour, pal);
   return (
-    <View style={[styles.categoryBadge, { backgroundColor: cfg.colour }]}>
-      <Text style={styles.categoryBadgeText}>{category.toUpperCase()}</Text>
+    <View style={[styles.categoryBadge, { backgroundColor: fill.bg }]}>
+      <Text style={[styles.categoryBadgeText, { color: fill.fg }]}>{category.toUpperCase()}</Text>
     </View>
   );
 }
@@ -1052,6 +1098,7 @@ function CategoryBadge({ category }: { category: SignCategory }) {
 export default function RoadSignsScreen() {
   useFeatureUsed('road_signs');
   const theme = useTheme();
+  const pal = useSignScreenColors(theme);
 
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
   const [selectedSign, setSelectedSign] = useState<RoadSign | null>(null);
@@ -1187,18 +1234,18 @@ export default function RoadSignsScreen() {
             contentContainerStyle={styles.content}
           >
           <TouchableOpacity style={styles.backBtn} onPress={goBackFromQuiz} activeOpacity={0.7}>
-            <Text style={[styles.backBtnText, { color: SIGN_RED }]}>
+            <Text style={[styles.backBtnText, { color: pal.red }]}>
               {'<- '}
               {quizReturnSign ? quizReturnSign.name : 'Road Signs'}
             </Text>
           </TouchableOpacity>
 
           <View style={styles.scoreCentreWrapper}>
-            <View style={[styles.scoreCircle, { borderColor: passed ? '#16A34A' : SIGN_RED }]}>
-              <Text style={[styles.scoreCirclePct, { color: passed ? '#16A34A' : SIGN_RED }]}>
+            <View style={[styles.scoreCircle, { borderColor: passed ? pal.ok : pal.red }]}>
+              <Text style={[styles.scoreCirclePct, { color: passed ? pal.ok : pal.red }]}>
                 {pct}%
               </Text>
-              <Text style={styles.scoreCircleLabel}>
+              <Text style={[styles.scoreCircleLabel, { color: theme.subTextColor }]}>
                 {quizScore}/{quizQuestions.length}
               </Text>
             </View>
@@ -1213,7 +1260,7 @@ export default function RoadSignsScreen() {
           </View>
 
           <TouchableOpacity
-            style={styles.primaryBtn}
+            style={[styles.primaryBtn, { backgroundColor: pal.redBtn }]}
             onPress={() => {
               const src = quizReturnSign
                 ? roadSigns.filter((s) => s.category === quizReturnSign.category)
@@ -1222,14 +1269,14 @@ export default function RoadSignsScreen() {
             }}
             activeOpacity={0.85}
           >
-            <Text style={styles.primaryBtnText}>Try again</Text>
+            <Text style={[styles.primaryBtnText, { color: pal.redBtnText }]}>Try again</Text>
           </TouchableOpacity>
           <TouchableOpacity
-            style={[styles.secondaryBtn, { borderColor: SIGN_RED }]}
+            style={[styles.secondaryBtn, { borderColor: pal.red, backgroundColor: pal.card }]}
             onPress={goBackFromQuiz}
             activeOpacity={0.85}
           >
-            <Text style={[styles.secondaryBtnText, { color: SIGN_RED }]}>Back to signs</Text>
+            <Text style={[styles.secondaryBtnText, { color: pal.red }]}>Back to signs</Text>
           </TouchableOpacity>
           </ScrollView>
         </>
@@ -1245,17 +1292,18 @@ export default function RoadSignsScreen() {
       >
         <View style={styles.quizTopRow}>
           <TouchableOpacity onPress={goBackFromQuiz} activeOpacity={0.7}>
-            <Text style={[styles.backBtnText, { color: SIGN_RED }]}>{'<- Exit'}</Text>
+            <Text style={[styles.backBtnText, { color: pal.red }]}>{'<- Exit'}</Text>
           </TouchableOpacity>
           <Text style={[styles.quizProgress, { color: theme.subTextColor }]}>
             {quizIndex + 1} / {quizQuestions.length}
           </Text>
         </View>
 
-        <View style={styles.quizProgressBar}>
+        <View style={[styles.quizProgressBar, { backgroundColor: pal.C.chart.track }]}>
           <View
             style={[
               styles.quizProgressFill,
+              { backgroundColor: pal.red },
               { width: `${((quizIndex + (answered ? 1 : 0)) / quizQuestions.length) * 100}%` },
             ]}
           />
@@ -1271,18 +1319,18 @@ export default function RoadSignsScreen() {
 
         <View style={{ gap: 10, marginBottom: 20 }}>
           {q.options.map((option, i) => {
-            let bgColor: string = '#FFFFFF';
+            let bgColor: string = pal.card;
             let borderColor: string = theme.borderColor as string;
             let textColor: string = theme.textColor as string;
             if (answered) {
               if (i === q.correctIndex) {
-                bgColor = '#F0FDF4';
-                borderColor = '#16A34A';
-                textColor = '#15803D';
+                bgColor = pal.C.status.successBg;
+                borderColor = pal.ok;
+                textColor = pal.ok;
               } else if (i === quizSelected) {
-                bgColor = '#FEF2F2';
-                borderColor = SIGN_RED;
-                textColor = SIGN_RED;
+                bgColor = pal.C.status.errorBg;
+                borderColor = pal.red;
+                textColor = pal.red;
               }
             }
             return (
@@ -1292,8 +1340,8 @@ export default function RoadSignsScreen() {
                 onPress={() => handleQuizAnswer(i)}
                 activeOpacity={answered ? 1 : 0.85}
               >
-                <View style={[styles.quizOptionBadge, answered ? { backgroundColor: borderColor } : undefined]}>
-                  <Text style={styles.quizOptionBadgeText}>
+                <View style={[styles.quizOptionBadge, pal.hc && { backgroundColor: pal.C.text.primary }, answered && borderColor !== theme.borderColor ? { backgroundColor: borderColor } : undefined]}>
+                  <Text style={[styles.quizOptionBadgeText, { color: answered && borderColor !== theme.borderColor ? pal.okBtnText : pal.hc ? pal.C.bg.card : '#FFFFFF' }]}>
                     {['A', 'B', 'C', 'D'][i]}
                   </Text>
                 </View>
@@ -1306,8 +1354,8 @@ export default function RoadSignsScreen() {
         </View>
 
         {answered ? (
-          <TouchableOpacity style={styles.primaryBtn} onPress={handleQuizNext} activeOpacity={0.85}>
-            <Text style={styles.primaryBtnText}>
+          <TouchableOpacity style={[styles.primaryBtn, { backgroundColor: pal.redBtn }]} onPress={handleQuizNext} activeOpacity={0.85}>
+            <Text style={[styles.primaryBtnText, { color: pal.redBtnText }]}>
               {quizIndex + 1 >= quizQuestions.length ? 'See results' : 'Next sign'}
             </Text>
           </TouchableOpacity>
@@ -1326,13 +1374,13 @@ export default function RoadSignsScreen() {
       return (
         <ScrollView style={[styles.screen, { backgroundColor: theme.backgroundColor }]} contentContainerStyle={styles.content}>
           <TouchableOpacity style={styles.backBtn} onPress={() => setViewMode('grid')} activeOpacity={0.7}>
-            <Text style={[styles.backBtnText, { color: Colors.indigo }]}>{'<- Road Signs'}</Text>
+            <Text style={[styles.backBtnText, { color: pal.link }]}>{'<- Road Signs'}</Text>
           </TouchableOpacity>
 
           <View style={styles.scoreCentreWrapper}>
-            <View style={[styles.scoreCircle, { borderColor: pct >= 70 ? '#16A34A' : Colors.indigo }]}>
-              <Text style={[styles.scoreCirclePct, { color: pct >= 70 ? '#16A34A' : Colors.indigo }]}>{pct}{'%'}</Text>
-              <Text style={styles.scoreCircleLabel}>{knownCount}{'/'}{flashcardSigns.length}</Text>
+            <View style={[styles.scoreCircle, { borderColor: pct >= 70 ? pal.ok : pal.link }]}>
+              <Text style={[styles.scoreCirclePct, { color: pct >= 70 ? pal.ok : pal.link }]}>{pct}{'%'}</Text>
+              <Text style={[styles.scoreCircleLabel, { color: theme.subTextColor }]}>{knownCount}{'/'}{flashcardSigns.length}</Text>
             </View>
             <Text style={[styles.scoreHeading, { color: theme.textColor }]}>
               {pct >= 70 ? 'Great work!' : 'Keep practising'}
@@ -1344,11 +1392,11 @@ export default function RoadSignsScreen() {
             </Text>
           </View>
 
-          <TouchableOpacity style={[styles.primaryBtn, { backgroundColor: Colors.indigo }]} onPress={startFlashcards} activeOpacity={0.85}>
-            <Text style={styles.primaryBtnText}>{'Go again'}</Text>
+          <TouchableOpacity style={[styles.primaryBtn, { backgroundColor: pal.indigoBtn }]} onPress={startFlashcards} activeOpacity={0.85}>
+            <Text style={[styles.primaryBtnText, { color: pal.indigoBtnText }]}>{'Go again'}</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={[styles.secondaryBtn, { borderColor: Colors.indigo }]} onPress={() => setViewMode('grid')} activeOpacity={0.85}>
-            <Text style={[styles.secondaryBtnText, { color: Colors.indigo }]}>{'Back to signs'}</Text>
+          <TouchableOpacity style={[styles.secondaryBtn, { borderColor: pal.link, backgroundColor: pal.card }]} onPress={() => setViewMode('grid')} activeOpacity={0.85}>
+            <Text style={[styles.secondaryBtnText, { color: pal.link }]}>{'Back to signs'}</Text>
           </TouchableOpacity>
         </ScrollView>
       );
@@ -1359,22 +1407,22 @@ export default function RoadSignsScreen() {
       <ScrollView style={[styles.screen, { backgroundColor: theme.backgroundColor }]} contentContainerStyle={styles.content}>
         <View style={styles.quizTopRow}>
           <TouchableOpacity onPress={() => setViewMode('grid')} activeOpacity={0.7}>
-            <Text style={[styles.backBtnText, { color: Colors.indigo }]}>{'<- Exit'}</Text>
+            <Text style={[styles.backBtnText, { color: pal.link }]}>{'<- Exit'}</Text>
           </TouchableOpacity>
           <Text style={[styles.quizProgress, { color: theme.subTextColor }]}>{flashcardIndex + 1}{' / '}{flashcardSigns.length}</Text>
         </View>
 
-        <View style={styles.quizProgressBar}>
-          <View style={[styles.quizProgressFill, { width: `${(flashcardIndex / flashcardSigns.length) * 100}%` as `${number}%`, backgroundColor: Colors.indigo }]} />
+        <View style={[styles.quizProgressBar, { backgroundColor: pal.C.chart.track }]}>
+          <View style={[styles.quizProgressFill, { width: `${(flashcardIndex / flashcardSigns.length) * 100}%` as `${number}%`, backgroundColor: pal.C.chart.fill }]} />
         </View>
 
         <View style={styles.flashKnownRow}>
-          <Text style={styles.flashKnownText}>{knownCount}{' known'}</Text>
+          <Text style={[styles.flashKnownText, { color: pal.ok }]}>{knownCount}{' known'}</Text>
           <Text style={[styles.flashKnownText, { color: theme.subTextColor }]}>{flashcardSigns.length - flashcardIndex}{' remaining'}</Text>
         </View>
 
         <TouchableOpacity
-          style={[styles.flashCard, { backgroundColor: theme.cardColor, borderColor: flashcardFlipped ? Colors.indigo : theme.borderColor }]}
+          style={[styles.flashCard, { backgroundColor: theme.cardColor, borderColor: flashcardFlipped ? pal.link : theme.borderColor }]}
           onPress={() => { if (!flashcardFlipped) setFlashcardFlipped(true); }}
           activeOpacity={flashcardFlipped ? 1 : 0.85}
         >
@@ -1385,7 +1433,7 @@ export default function RoadSignsScreen() {
           {flashcardFlipped ? (
             <View style={styles.flashContent}>
               <Text style={[styles.flashSignName, { color: theme.textColor }]}>{sign.name}</Text>
-              <CategoryBadge category={sign.category} />
+              <CategoryBadge category={sign.category} pal={pal} />
               <Text style={[styles.flashMeaning, { color: theme.textColor }]}>{sign.meaning}</Text>
             </View>
           ) : (
@@ -1397,11 +1445,11 @@ export default function RoadSignsScreen() {
 
         {flashcardFlipped ? (
           <View style={styles.flashActions}>
-            <TouchableOpacity style={styles.flashSkipBtn} onPress={handleFlashcardSkip} activeOpacity={0.85}>
-              <Text style={styles.flashSkipText}>{'↩ Review again'}</Text>
+            <TouchableOpacity style={[styles.flashSkipBtn, { backgroundColor: pal.card, borderColor: pal.C.border.strong }]} onPress={handleFlashcardSkip} activeOpacity={0.85}>
+              <Text style={[styles.flashSkipText, { color: theme.subTextColor }]}>{'↩ Review again'}</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.flashGotItBtn} onPress={handleFlashcardGotIt} activeOpacity={0.85}>
-              <Text style={styles.flashGotItText}>{'✓ Got it'}</Text>
+            <TouchableOpacity style={[styles.flashGotItBtn, { backgroundColor: pal.okBtn }]} onPress={handleFlashcardGotIt} activeOpacity={0.85}>
+              <Text style={[styles.flashGotItText, { color: pal.okBtnText }]}>{'✓ Got it'}</Text>
             </TouchableOpacity>
           </View>
         ) : (
@@ -1412,14 +1460,14 @@ export default function RoadSignsScreen() {
               disabled={flashcardIndex === 0}
               activeOpacity={0.7}
             >
-              <Text style={[styles.flashNavText, { color: flashcardIndex === 0 ? theme.subTextColor : Colors.indigo }]}>{'← Prev'}</Text>
+              <Text style={[styles.flashNavText, { color: flashcardIndex === 0 ? theme.subTextColor : pal.link }]}>{'← Prev'}</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.flashNavBtn}
               onPress={() => { setFlashcardIndex((i) => i + 1); setFlashcardFlipped(false); }}
               activeOpacity={0.7}
             >
-              <Text style={[styles.flashNavText, { color: Colors.indigo }]}>{'Next →'}</Text>
+              <Text style={[styles.flashNavText, { color: pal.link }]}>{'Next →'}</Text>
             </TouchableOpacity>
           </View>
         )}
@@ -1436,32 +1484,32 @@ export default function RoadSignsScreen() {
         contentContainerStyle={styles.content}
       >
         <TouchableOpacity style={styles.backBtn} onPress={goBackFromDetail} activeOpacity={0.7}>
-          <Text style={[styles.backBtnText, { color: SIGN_RED }]}>{'<- Road Signs'}</Text>
+          <Text style={[styles.backBtnText, { color: pal.red }]}>{'<- Road Signs'}</Text>
         </TouchableOpacity>
 
         <View style={styles.detailSignWrapper}>
           <SignVisual key={selectedSign.id} sign={selectedSign} size={DETAIL_SIGN} />
         </View>
 
-        <CategoryBadge category={selectedSign.category} />
+        <CategoryBadge category={selectedSign.category} pal={pal} />
         <Text style={[styles.detailName, { color: theme.textColor }]}>{selectedSign.name}</Text>
 
-        <View style={[styles.infoCard, { borderColor: theme.borderColor }]}>
-          <Text style={[styles.infoCardLabel, { color: SIGN_BLUE }]}>MEANING</Text>
+        <View style={[styles.infoCard, { backgroundColor: pal.card, borderColor: theme.borderColor, borderWidth: pal.hairline }]}>
+          <Text style={[styles.infoCardLabel, { color: pal.blue }]}>MEANING</Text>
           <Text style={[styles.infoCardBody, { color: theme.textColor }]}>
             {selectedSign.meaning}
           </Text>
         </View>
 
-        <View style={[styles.infoCard, { borderColor: theme.borderColor }]}>
-          <Text style={[styles.infoCardLabel, { color: '#16A34A' }]}>WHAT TO DO</Text>
+        <View style={[styles.infoCard, { backgroundColor: pal.card, borderColor: theme.borderColor, borderWidth: pal.hairline }]}>
+          <Text style={[styles.infoCardLabel, { color: pal.ok }]}>WHAT TO DO</Text>
           <Text style={[styles.infoCardBody, { color: theme.textColor }]}>
             {selectedSign.whatToDo}
           </Text>
         </View>
 
-        <View style={[styles.mistakeCard, { borderColor: SIGN_AMBER }]}>
-          <Text style={[styles.infoCardLabel, { color: SIGN_AMBER }]}>COMMON MISTAKE</Text>
+        <View style={[styles.mistakeCard, { backgroundColor: pal.mistakeBg, borderColor: pal.mistakeBorder, borderWidth: pal.hairline }]}>
+          <Text style={[styles.infoCardLabel, { color: pal.warn }]}>COMMON MISTAKE</Text>
           <Text style={[styles.infoCardBody, { color: theme.textColor }]}>
             {selectedSign.commonMistake}
           </Text>
@@ -1469,7 +1517,7 @@ export default function RoadSignsScreen() {
 
         {selectedSign.relatedRuleNumber ? (
           <TouchableOpacity
-            style={[styles.ruleLink, { borderColor: theme.borderColor }]}
+            style={[styles.ruleLink, { backgroundColor: pal.card, borderColor: theme.borderColor, borderWidth: pal.hairline }]}
             onPress={() =>
               router.push({
                 pathname: '/(tabs)/highwaycode',
@@ -1481,18 +1529,18 @@ export default function RoadSignsScreen() {
             <Text style={[styles.ruleLinkLabel, { color: theme.subTextColor }]}>
               Related Highway Code rule
             </Text>
-            <Text style={[styles.ruleLinkValue, { color: SIGN_BLUE }]}>
+            <Text style={[styles.ruleLinkValue, { color: pal.blue }]}>
               {'Rule '}{selectedSign.relatedRuleNumber}{' ->'}
             </Text>
           </TouchableOpacity>
         ) : null}
 
         <TouchableOpacity
-          style={[styles.primaryBtn, { backgroundColor: Colors.indigo }]}
+          style={[styles.primaryBtn, { backgroundColor: pal.indigoBtn }]}
           onPress={() => startQuiz(categorySigns, 5, selectedSign)}
           activeOpacity={0.85}
         >
-          <Text style={styles.primaryBtnText}>
+          <Text style={[styles.primaryBtnText, { color: pal.indigoBtnText }]}>
             {'Test yourself on '}{selectedSign.category}{' signs'}
           </Text>
         </TouchableOpacity>
@@ -1517,17 +1565,17 @@ export default function RoadSignsScreen() {
           </Text>
         </View>
         <View style={styles.gridHeaderBtns}>
-          <TouchableOpacity style={[styles.headerBtn, { backgroundColor: Colors.indigo }]} onPress={startFlashcards} activeOpacity={0.85}>
-            <Text style={styles.headerBtnText}>{'Cards'}</Text>
+          <TouchableOpacity style={[styles.headerBtn, { backgroundColor: pal.indigoBtn }]} onPress={startFlashcards} activeOpacity={0.85}>
+            <Text style={[styles.headerBtnText, { color: pal.indigoBtnText }]}>{'Cards'}</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={[styles.headerBtn, { backgroundColor: SIGN_RED }]} onPress={() => startQuiz(filteredSigns.length > 0 ? filteredSigns : roadSigns, 10, null)} activeOpacity={0.85}>
-            <Text style={styles.headerBtnText}>{'Quiz'}</Text>
+          <TouchableOpacity style={[styles.headerBtn, { backgroundColor: pal.redBtn }]} onPress={() => startQuiz(filteredSigns.length > 0 ? filteredSigns : roadSigns, 10, null)} activeOpacity={0.85}>
+            <Text style={[styles.headerBtnText, { color: pal.redBtnText }]}>{'Quiz'}</Text>
           </TouchableOpacity>
         </View>
       </View>
 
-      <View style={[styles.searchBar, { borderColor: theme.borderColor }]}>
-        <Text style={{ fontSize: 16, color: SIGN_RED, fontWeight: '700' }}>{'[?]'}</Text>
+      <View style={[styles.searchBar, { backgroundColor: pal.card, borderColor: theme.borderColor, borderWidth: pal.hairline }]}>
+        <Icon name="search" size={18} color={pal.red} />
         <TextInput
           style={[styles.searchInput, { color: theme.textColor }]}
           placeholder="Search signs..."
@@ -1553,14 +1601,16 @@ export default function RoadSignsScreen() {
         >
           {CATEGORY_CONFIGS.map((cfg) => {
             const active = activeCategory === cfg.value;
+            const fill = categoryFill(cfg.colour, pal);
             return (
               <TouchableOpacity
                 key={String(cfg.value)}
                 style={[
                   styles.categoryChip,
                   {
-                    backgroundColor: active ? cfg.colour : '#FFFFFF',
-                    borderColor: active ? cfg.colour : theme.borderColor,
+                    backgroundColor: active ? fill.bg : pal.card,
+                    borderColor: active ? fill.bg : theme.borderColor,
+                    borderWidth: pal.hairline,
                   },
                 ]}
                 onPress={() => setActiveCategory(cfg.value)}
@@ -1569,7 +1619,7 @@ export default function RoadSignsScreen() {
                 <Text
                   style={[
                     styles.categoryChipText,
-                    { color: active ? '#FFFFFF' : theme.subTextColor },
+                    { color: active ? fill.fg : theme.subTextColor },
                   ]}
                 >
                   {cfg.label}
@@ -1590,7 +1640,7 @@ export default function RoadSignsScreen() {
         {filteredSigns.map((sign) => (
           <TouchableOpacity
             key={sign.id}
-            style={[styles.signCard, { borderColor: theme.borderColor }]}
+            style={[styles.signCard, { backgroundColor: pal.card, borderColor: theme.borderColor, borderWidth: pal.hairline }]}
             onPress={() => openDetail(sign)}
             activeOpacity={0.8}
           >

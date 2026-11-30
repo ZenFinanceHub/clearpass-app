@@ -1,15 +1,18 @@
 // Network harness for every e2e spec.
 //
 // Rules (see e2e/README.md):
-//   * loopback (the local web export)          -> passes through
+//   * the web export's own origin (baseURL)    -> passes through
 //   * the opted-in remote origin, if any       -> passes through (local runs only)
-//   * Supabase REST/auth/storage/functions     -> synthetic stub (never forwarded)
-//   * Railway API                              -> synthetic stub (never forwarded)
-//   * anything else                            -> aborted
-// Every non-loopback request is recorded. A request that no stub claimed makes
-// the test FAIL at teardown, even if the app swallowed the network error.
+//   * Supabase REST/auth/storage/functions     -> synthetic stub (never forwarded):
+//     any *.supabase.co AND the Supabase origin the bundle is configured for,
+//     even when that is a local stack on loopback
+//   * ClearPass API (Railway or the configured -> synthetic stub (never forwarded)
+//     API origin, loopback included)
+//   * anything else, other loopback ports too  -> aborted
+// Every request that does not pass through is recorded. A request that no stub
+// claimed makes the test FAIL at teardown, even if the app swallowed the error.
 import type { BrowserContext, Request, Route, WebSocketRoute } from '@playwright/test';
-import { isLoopback } from './hosts';
+import { APP_API_ORIGIN, APP_SUPABASE_ORIGIN, isLoopback, isSupabaseUrl, sameServer } from './hosts';
 import { defaultStubs } from './stubs';
 
 export interface RecordedRequest {
@@ -54,10 +57,35 @@ export class NetworkHarness {
 
   private readonly customStubs: NetworkStub[] = [];
   private readonly disabledDefaults = new Set<string>();
-  private readonly passThroughOrigins: Set<string>;
+  private readonly passThroughOrigins: string[];
+  /** The real local backend passes through: synthetic sessions are refused. */
+  readonly localBackend: boolean;
 
-  constructor(passThroughOrigins: string[] = []) {
-    this.passThroughOrigins = new Set(passThroughOrigins);
+  /**
+   * @param passThroughOrigins origins served for real: the local web export
+   *   (baseURL) and, local runs only, the opted-in remote origin.
+   * @param opts.localBackend let the configured Supabase and API origins
+   *   through, ONLY when both are loopback (a local stack). For specs that sign
+   *   in with real local seed credentials and never seed a synthetic session.
+   */
+  constructor(passThroughOrigins: string[] = [], opts: { localBackend?: boolean } = {}) {
+    this.passThroughOrigins = [...passThroughOrigins];
+    this.localBackend = !!opts.localBackend;
+    if (opts.localBackend) {
+      for (const origin of [APP_SUPABASE_ORIGIN, APP_API_ORIGIN]) {
+        if (!isLoopback(new URL(origin).hostname)) {
+          throw new Error(`e2e network guard: localBackend needs a loopback backend, but the bundle uses ${origin}`);
+        }
+      }
+      this.passThroughOrigins.push(APP_SUPABASE_ORIGIN, APP_API_ORIGIN);
+    }
+  }
+
+  /** Throws if this harness lets the real local backend through (no fake tokens there). */
+  assertStubbedBackend(what: string): void {
+    if (this.localBackend) {
+      throw new Error(`e2e network guard: ${what} needs the stubbed backend; this test uses the real local backend (localBackend)`);
+    }
   }
 
   /** Requests no stub claimed (blocked). The test fails if this is non-empty. */
@@ -110,7 +138,10 @@ export class NetworkHarness {
   }
 
   private passesThrough(url: URL): boolean {
-    return isLoopback(url.hostname) || this.passThroughOrigins.has(url.origin);
+    // Only the listed origins (same host+port; any loopback spelling) pass.
+    // Other loopback ports are NOT trusted: with a local-config export they
+    // can be the real local Supabase stack or API server.
+    return this.passThroughOrigins.some((o) => (isLoopback(new URL(o).hostname) ? sameServer(url, o) : url.origin === o));
   }
 
   async install(context: BrowserContext): Promise<void> {
@@ -163,8 +194,7 @@ export class NetworkHarness {
       return;
     }
     // Supabase Realtime: keep the socket mocked (open, silent) — never connected.
-    const isSupabase =
-      url.hostname.endsWith('.supabase.co') && !this.disabledDefaults.has('supabase');
+    const isSupabase = isSupabaseUrl(url) && !this.disabledDefaults.has('supabase');
     this.requests.push({
       method: 'WS',
       url: ws.url(),

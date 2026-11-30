@@ -18,18 +18,41 @@ import {
 } from '@clearpass/content';
 import { OfflineBanner } from '@/src/components/OfflineBanner';
 import { Colors } from '@/src/constants/theme';
+import { Icon } from '@/src/ui/Icon';
 import { Pip } from '@/src/components/Pip';
 import { useFeatureUsed } from '@/src/useFeatureUsed';
 
 type ViewMode = 'list' | 'chapter' | 'rule';
 
-const TEAL = Colors.indigo;
-const TEAL_LIGHT = Colors.indigoBg;
+/**
+ * Theme-aware colours (UX-R item 3). Light mode keeps the existing indigo look;
+ * Dark Mode and High Contrast take ClearPass 2.0 tokens instead of the old
+ * hard-coded white cards and lilac tints (white text on white in Dark Mode).
+ */
+function highwayCodeColors(theme: ReturnType<typeof useTheme>) {
+  const C = theme.colors;
+  const plainLight = !theme.isDark && !theme.highContrast;
+  return {
+    accent: C.text.link,
+    fill: theme.highContrast || theme.isDark ? C.brand.primary : Colors.indigo,
+    onFill: theme.highContrast || theme.isDark ? C.text.onPrimary : '#FFFFFF',
+    tint: plainLight ? Colors.indigoBg : C.bg.brandSubtle,
+    summaryText: plainLight ? '#065F46' : C.text.primary,
+    card: theme.cardColor,
+    border: theme.borderColor,
+    badgeBg: C.bg.subtle,
+    badgeText: C.text.secondaryOnTint,
+    hairline: theme.strokes.hairline,
+  };
+}
+type HighwayCodeColors = ReturnType<typeof highwayCodeColors>;
 
 export default function HighwayCodeScreen() {
   useFeatureUsed('highway_code');
   const params = useLocalSearchParams<{ ruleNumber?: string }>();
   const theme = useTheme();
+  const pal = useMemo(() => highwayCodeColors(theme), [theme]);
+  const styles = useMemo(() => makeStyles(pal), [pal]);
 
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
     if (params.ruleNumber) return 'rule';
@@ -197,7 +220,7 @@ export default function HighwayCodeScreen() {
             return (
               <TouchableOpacity
                 key={key}
-                style={[styles.accordionItem, { borderColor: isExpanded ? TEAL : theme.borderColor }]}
+                style={[styles.accordionItem, { borderColor: isExpanded ? pal.accent : theme.borderColor }]}
                 onPress={() => toggleRule(key)}
                 activeOpacity={0.85}
               >
@@ -213,12 +236,12 @@ export default function HighwayCodeScreen() {
                     style={[
                       styles.accordionTitle,
                       { color: theme.textColor, flex: 1 },
-                      isExpanded && { color: TEAL },
+                      isExpanded && { color: pal.accent },
                     ]}
                   >
                     {rule.title}
                   </Text>
-                  <Text style={[styles.accordionChevron, { color: isExpanded ? TEAL : theme.subTextColor }]}>
+                  <Text style={[styles.accordionChevron, { color: isExpanded ? pal.accent : theme.subTextColor }]}>
                     {isExpanded ? 'v' : '>'}
                   </Text>
                 </View>
@@ -259,7 +282,7 @@ export default function HighwayCodeScreen() {
       </Text>
 
       <View style={[styles.searchBar, { borderColor: theme.borderColor }]}>
-        <Text style={styles.searchIcon}>{'[?]'}</Text>
+        <Icon name="search" size={18} color={pal.accent} />
         <TextInput
           style={[styles.searchInput, { color: theme.textColor }]}
           placeholder="Search rules, topics, rule numbers..."
@@ -290,7 +313,7 @@ export default function HighwayCodeScreen() {
                 }}
                 activeOpacity={0.85}
               >
-                <Text style={[styles.searchResultChapter, { color: TEAL }]}>
+                <Text style={[styles.searchResultChapter, { color: pal.accent }]}>
                   {result.chapter.title}
                 </Text>
                 {result.rule && (
@@ -358,7 +381,8 @@ export default function HighwayCodeScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+function makeStyles(p: HighwayCodeColors) {
+  return StyleSheet.create({
   screen: { flex: 1 },
   content: { padding: 16, paddingBottom: 48 },
   oglNotice: { fontSize: 11, lineHeight: 16, textAlign: 'center', marginTop: 24, marginBottom: 4 },
@@ -369,15 +393,14 @@ const styles = StyleSheet.create({
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
+    backgroundColor: p.card,
+    borderWidth: p.hairline,
     borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 10,
     gap: 8,
     marginBottom: 16,
   },
-  searchIcon: { fontSize: 16, color: TEAL, fontWeight: '700' },
   searchInput: { flex: 1, fontSize: 15 },
 
   sectionLabel: {
@@ -391,11 +414,11 @@ const styles = StyleSheet.create({
 
   // Chapter cards (list view)
   chapterCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: p.card,
     borderRadius: 14,
-    borderWidth: 1,
+    borderWidth: p.hairline,
     borderLeftWidth: 3,
-    borderLeftColor: TEAL,
+    borderLeftColor: p.accent,
     overflow: 'hidden',
   },
   chapterCardHeader: {
@@ -409,25 +432,25 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: TEAL,
+    backgroundColor: p.fill,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
   },
-  chapterBadgeText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+  chapterBadgeText: { color: p.onFill, fontSize: 13, fontWeight: '800' },
   chapterCardTitle: { fontSize: 15, fontWeight: '700', lineHeight: 20 },
   chapterCardRange: { fontSize: 12, marginTop: 2 },
   chapterCardChevron: { fontSize: 16, fontWeight: '600', paddingRight: 4 },
   chapterKeyPoints: { paddingHorizontal: 14, paddingBottom: 12, gap: 4 },
   chipRow: { flexDirection: 'row', gap: 6, alignItems: 'flex-start' },
-  chipBullet: { fontSize: 12, color: TEAL, marginTop: 1 },
+  chipBullet: { fontSize: 12, color: p.accent, marginTop: 1 },
   chipText: { fontSize: 12, flex: 1, lineHeight: 18 },
 
   // Search results
   searchResultCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: p.card,
     borderRadius: 12,
-    borderWidth: 1,
+    borderWidth: p.hairline,
     padding: 14,
     gap: 4,
   },
@@ -437,44 +460,44 @@ const styles = StyleSheet.create({
 
   // Back button
   backBtn: { marginBottom: 16 },
-  backBtnText: { fontSize: 14, fontWeight: '600', color: TEAL },
+  backBtnText: { fontSize: 14, fontWeight: '600', color: p.accent },
 
   // Chapter view
   chapterTitle: { fontSize: 22, fontWeight: '800', lineHeight: 30, marginBottom: 4 },
   chapterRuleRange: { fontSize: 13, marginBottom: 14 },
   summaryCard: {
-    backgroundColor: TEAL_LIGHT,
+    backgroundColor: p.tint,
     borderRadius: 12,
     padding: 14,
     marginBottom: 14,
     borderLeftWidth: 3,
-    borderLeftColor: TEAL,
+    borderLeftColor: p.accent,
   },
-  summaryText: { fontSize: 14, lineHeight: 22, color: '#065F46' },
+  summaryText: { fontSize: 14, lineHeight: 22, color: p.summaryText },
   keyPointsCard: {
-    backgroundColor: TEAL_LIGHT,
+    backgroundColor: p.tint,
     borderRadius: 12,
     padding: 14,
     marginBottom: 16,
-    borderWidth: 1,
+    borderWidth: p.hairline,
   },
   keyPointsTitle: {
     fontSize: 11,
     fontWeight: '800',
-    color: TEAL,
+    color: p.accent,
     letterSpacing: 1,
     textTransform: 'uppercase',
     marginBottom: 10,
   },
   keyPointRow: { flexDirection: 'row', gap: 8, marginBottom: 6, alignItems: 'flex-start' },
-  keyPointBullet: { color: TEAL, fontSize: 14, marginTop: 1, flexShrink: 0 },
+  keyPointBullet: { color: p.accent, fontSize: 14, marginTop: 1, flexShrink: 0 },
   keyPointText: { fontSize: 13, flex: 1, lineHeight: 20 },
 
   // Accordion
   accordionItem: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: p.card,
     borderRadius: 12,
-    borderWidth: 1,
+    borderWidth: p.hairline,
     overflow: 'hidden',
   },
   accordionHeader: {
@@ -487,14 +510,14 @@ const styles = StyleSheet.create({
     width: 36,
     height: 24,
     borderRadius: 12,
-    backgroundColor: '#F3F4F6',
+    backgroundColor: p.badgeBg,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
   },
-  ruleBadgeActive: { backgroundColor: TEAL },
-  ruleBadgeText: { fontSize: 11, fontWeight: '800', color: '#6B7280' },
-  ruleBadgeTextActive: { color: '#FFFFFF' },
+  ruleBadgeActive: { backgroundColor: p.fill },
+  ruleBadgeText: { fontSize: 11, fontWeight: '800', color: p.badgeText },
+  ruleBadgeTextActive: { color: p.onFill },
   accordionTitle: { fontSize: 14, fontWeight: '600', lineHeight: 20 },
   accordionChevron: { fontSize: 14, fontWeight: '700', paddingLeft: 4 },
   accordionContent: {
@@ -510,42 +533,43 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     alignItems: 'center',
     borderRadius: 12,
-    borderWidth: 1,
-    borderColor: TEAL,
-    backgroundColor: '#FFFFFF',
+    borderWidth: p.hairline,
+    borderColor: p.accent,
+    backgroundColor: p.card,
   },
-  practiceBtnText: { color: TEAL, fontSize: 14, fontWeight: '700' },
+  practiceBtnText: { color: p.accent, fontSize: 14, fontWeight: '700' },
 
   chapterBtn: {
     marginTop: 16,
     paddingVertical: 14,
     alignItems: 'center',
     borderRadius: 12,
-    backgroundColor: TEAL,
+    backgroundColor: p.fill,
   },
-  chapterBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+  chapterBtnText: { color: p.onFill, fontSize: 14, fontWeight: '700' },
 
   // Rule deep-link view
   ruleHeader: { marginBottom: 16, gap: 6 },
   ruleBadgeLarge: {
     alignSelf: 'flex-start',
-    backgroundColor: TEAL,
+    backgroundColor: p.fill,
     borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 4,
   },
-  ruleBadgeLargeText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+  ruleBadgeLargeText: { color: p.onFill, fontSize: 13, fontWeight: '800' },
   ruleViewTitle: { fontSize: 22, fontWeight: '800', lineHeight: 30 },
   ruleViewChapter: { fontSize: 13 },
   ruleFullCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: p.card,
     borderRadius: 14,
     padding: 18,
     marginBottom: 16,
-    borderWidth: 1,
+    borderWidth: p.hairline,
     borderLeftWidth: 3,
-    borderLeftColor: TEAL,
-    borderColor: '#E5E7EB',
+    borderLeftColor: p.accent,
+    borderColor: p.border,
   },
   ruleFullContent: { fontSize: 15, lineHeight: 24 },
 });
+}
