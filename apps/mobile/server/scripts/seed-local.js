@@ -174,6 +174,37 @@ const ACCOUNTS = [
     email: 'pupil-2@example.invalid', name: 'Pupil Two', type: 'learner', pupil: true,
     progress: progress({ key: 'pupil2', level: 41, answered: 90, mockList: [[24, 5]], streak: 1, xp: 700, lastStudiedDaysAgo: 5, testDateDays: 40 }),
   },
+
+  // ── Synthetic local-only accounts for onboarding, readiness and instructor-link states ──────────
+  // Brand-new: auth user only, no profile / progress, so sign-in goes through
+  // the account-type + test-date onboarding.
+  { email: 'learner-new@clearpass.local', name: 'Brand New', type: 'learner', authOnly: true, progress: null },
+  {
+    email: 'learner-new-testdate@clearpass.local', name: 'New With Date', type: 'learner',
+    progress: progress({ key: 'cpnewdate', level: 0, answered: 0, mockList: [], streak: 0, xp: 0, lastStudiedDaysAgo: null, testDateDays: 28 }),
+  },
+  {
+    email: 'learner-established@clearpass.local', name: 'Established Learner', type: 'learner',
+    progress: progress({
+      key: 'cpest', level: 74, answered: 410, mockList: [[33, 13], [37, 9], [40, 4], [38, 1]], streak: 9, xp: 4200,
+      lastStudiedDaysAgo: 0, testDateDays: 21,
+      topicOverrides: { MotorwayRules: 38, VehicleLoading: 45, DocumentsAndRegulations: 52, RoadAndTrafficSigns: 61 },
+      hazard: [[38, 10], [46, 6], [51, 2]], battles: [[7, 5], [9, 2]],
+    }),
+  },
+  {
+    email: 'learner-nodate@clearpass.local', name: 'No Date Yet', type: 'learner',
+    progress: progress({ key: 'cpnodate', level: 58, answered: 160, mockList: [[31, 7]], streak: 2, xp: 1500, lastStudiedDaysAgo: 1, testDateDays: null }),
+  },
+  {
+    email: 'learner-pro@clearpass.local', name: 'Pro Learner Local', type: 'learner',
+    progress: progress({ key: 'cppro', level: 80, answered: 560, mockList: [[41, 10], [44, 5], [46, 1]], streak: 14, xp: 6400, lastStudiedDaysAgo: 0, testDateDays: 14, pro: true, hazard: [[52, 3]] }),
+  },
+  { email: 'instructor@clearpass.local', name: 'Local Instructor Two', type: 'instructor', instructorCode: 'LOCAL02', progress: null },
+  {
+    email: 'learner-pupil@clearpass.local', name: 'Linked Pupil', type: 'learner', pupilOf: 'instructor@clearpass.local',
+    progress: progress({ key: 'cppupil', level: 63, answered: 230, mockList: [[35, 6], [39, 2]], streak: 5, xp: 2400, lastStudiedDaysAgo: 0, testDateDays: 35 }),
+  },
 ];
 
 // A 1x1 transparent PNG: a synthetic placeholder in the public bucket.
@@ -226,6 +257,14 @@ async function main() {
       user = data.user;
     }
     ids[a.email] = user.id;
+
+    if (a.authOnly) {
+      // Reset to "just signed up": remove anything a previous session created.
+      await check(`clear progress ${a.email}`, admin.from('user_progress').delete().eq('id', user.id));
+      await check(`clear profile ${a.email}`, admin.from('profiles').delete().eq('id', user.id));
+      console.log(`[seed] ${a.email.padEnd(38)} auth only (no profile, no progress)`);
+      continue;
+    }
 
     await check(
       `profile ${a.email}`,
@@ -280,6 +319,21 @@ async function main() {
     );
   }
   console.log('[seed] instructor@example.invalid linked to pupil-1 and pupil-2 (accepted, consented)');
+
+  for (const a of ACCOUNTS.filter((x) => x.pupilOf)) {
+    const iid = ids[a.pupilOf];
+    const learnerId = ids[a.email];
+    await check(`clear relationships ${a.pupilOf}`, admin.from('instructor_relationships').delete().eq('instructor_id', iid));
+    await check(
+      `relationship ${a.email}`,
+      admin.from('instructor_relationships').insert({ instructor_id: iid, learner_id: learnerId, learner_email: a.email, learner_name: a.name, status: 'accepted' }),
+    );
+    await check(
+      `consent ${a.email}`,
+      admin.from('progress_sharing_consent').upsert({ learner_id: learnerId, instructor_id: iid, consented: true }, { onConflict: 'learner_id,instructor_id' }),
+    );
+    console.log(`[seed] ${a.pupilOf} linked to ${a.email} (accepted, consented)`);
+  }
 
   const { error: upErr } = await admin.storage
     .from('question-images')

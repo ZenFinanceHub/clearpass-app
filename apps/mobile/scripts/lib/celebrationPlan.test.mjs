@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert';
 import fs from 'node:fs';
 import path from 'node:path';
-import { register } from 'node:module';
+import { register, createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   planCelebrations, celebrationCandidates, celebrationAlso, CELEBRATION_PRIORITY, CELEBRATION_CONFIGS,
@@ -15,6 +15,15 @@ const root = path.resolve(here, '../..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
 // The real achievements from packages/core (see coreLoaderHooks.mjs).
+// The CI script-test job installs no dependencies, and the loader needs the
+// project's TypeScript. Skip cleanly there; with deps installed (local runs,
+// `npm ci` in apps/mobile) every test below runs.
+try {
+  createRequire(import.meta.url)('typescript');
+} catch {
+  console.log('# celebrationPlan tests skipped: typescript is not installed (run npm ci in apps/mobile)');
+  process.exit(0);
+}
 register('./coreLoaderHooks.mjs', import.meta.url);
 const core = await import(pathToFileURL(path.resolve(root, '../../packages/core/src/achievements.ts')).href);
 const { getXpLevel } = await import(pathToFileURL(path.resolve(root, '../../packages/core/src/xp.ts')).href);

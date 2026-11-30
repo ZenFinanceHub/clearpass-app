@@ -92,6 +92,6 @@ test('practice.tsx uses the shared decisions (no paywall phase reachable from Ne
   const src = fs.readFileSync(path.join(root, 'app/(tabs)/practice.tsx'), 'utf8');
   const handleNext = src.slice(src.indexOf('const handleNext = useCallback'), src.indexOf('const handleExplain'));
   assert.ok(handleNext.length > 0, 'handleNext found');
-  assert.match(handleNext, /afterAnswerStep\(/);
+  assert.match(handleNext, /afterAnswer\(/); // practiceFlow (P0-2), the decision shared with its tests
   assert.doesNotMatch(handleNext, /setPhase\('dailyLimit'\)/);
 });
