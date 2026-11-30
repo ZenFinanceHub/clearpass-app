@@ -222,7 +222,7 @@ export default function DashboardPage() {
 
         <p className="muted" style={{ marginBottom: "1.25rem" }}>
           Once a learner redeems their invite, they&apos;ll appear in the ClearPass mobile app — that&apos;s where you&apos;ll see
-          their progress, readiness score and mock test results.
+          their progress, readiness estimate and mock test results.
         </p>
 
         {buyError && (
