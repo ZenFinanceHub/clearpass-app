@@ -406,7 +406,8 @@ function RootLayout() {
       <NetworkProvider>
       <PipVisibilityProvider>
         {Platform.OS === 'web' && <Head><title>ClearPass</title></Head>}
-        <View suppressHydrationWarning style={{ flex: 1 }}>
+        {/* suppressHydrationWarning is a web-only DOM prop that react-native's View type doesn't declare */}
+        <View {...({ suppressHydrationWarning: true } as object)} style={{ flex: 1 }}>
           <Stack screenOptions={{ title: 'ClearPass' }}>
             <Stack.Screen name="index" options={{ headerShown: false }} />
             <Stack.Screen name="onboarding" options={{ headerShown: false }} />
