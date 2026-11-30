@@ -16,6 +16,7 @@ export const STORAGE_KEYS = {
   sessionHistory: '@clearpass/session_history',
   bookmarks: '@clearpass/bookmarks',
   referralCode: 'referral_code',
+  analyticsPrompted: '@clearpass/analytics_prompted', // one-time existing-user prompt (src/analyticsEvents.ts)
 } as const;
 
 /**
@@ -51,6 +52,8 @@ export interface LearnerSeed {
   sessionHistory?: unknown[];
   bookmarks?: string[];
   extra?: Record<string, string>;
+  /** Mark the one-time analytics prompt as already shown. Default true (so it never covers other specs). */
+  analyticsPrompted?: boolean;
 }
 
 /** A fresh, free-tier, synthetic UserProgress (shape of @clearpass/core UserProgress). */
@@ -78,6 +81,8 @@ export function syntheticProgress(overrides: Record<string, unknown> = {}): Reco
 
 export async function seedLearner(page: Page, seed: LearnerSeed = {}): Promise<void> {
   const entries: Record<string, string> = { ...(seed.extra ?? {}) };
+  // The one-time analytics prompt is out of the way unless a spec asks for it.
+  if (seed.analyticsPrompted ?? true) entries[STORAGE_KEYS.analyticsPrompted] = '1';
   if (seed.onboarded ?? true) {
     entries[STORAGE_KEYS.hasSeenOnboarding] = 'true';
     entries[STORAGE_KEYS.onboardingComplete] = 'true';

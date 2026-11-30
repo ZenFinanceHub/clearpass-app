@@ -109,3 +109,45 @@ test('granting does not itself create an identifier (that happens on first event
   await createConsentStore(mem).set('granted');
   assert.deepEqual([...mem.data.keys()], [CONSENT_STORAGE_KEY]);
 });
+
+// ── One-time prompt for existing users ──────────────────────────────────────
+import { shouldPromptExistingUser, PROMPTED_STORAGE_KEY } from '../../src/analyticsEvents.ts';
+
+test('prompt only while undecided and not yet asked; refusing, allowing or an unloaded state never prompt', () => {
+  assert.equal(shouldPromptExistingUser(null, false), true);
+  assert.equal(shouldPromptExistingUser(null, true), false);        // asked once already
+  assert.equal(shouldPromptExistingUser('granted', false), false);
+  assert.equal(shouldPromptExistingUser('denied', false), false);
+  assert.equal(shouldPromptExistingUser(undefined, false), false);   // still loading
+  assert.equal(shouldPromptExistingUser(null, undefined), false);    // prompt flag still loading
+});
+
+test('prompted flag: remembered; unreadable storage counts as asked; it is not an analytics key', async () => {
+  const mem = memoryStore();
+  const c = createConsentStore(mem);
+  assert.equal(await c.wasPrompted(), false);
+  await c.markPrompted();
+  assert.equal(await createConsentStore(mem).wasPrompted(), true);
+  assert.ok(!ANALYTICS_STORAGE_KEYS.includes(PROMPTED_STORAGE_KEY));
+  const broken = { getItem: async () => { throw new Error('x'); }, setItem: async () => { throw new Error('x'); }, multiRemove: async () => {} };
+  assert.equal(await createConsentStore(broken).wasPrompted(), true);
+  await createConsentStore(broken).markPrompted(); // must not throw
+});
+
+test('dismissing ("decide later") records nothing but the prompted flag; analytics stay off', async () => {
+  const mem = memoryStore();
+  const c = createConsentStore(mem);
+  await c.markPrompted();
+  assert.equal(await c.has(), false);
+  assert.equal(await c.get(), null);
+  assert.deepEqual([...mem.data.keys()], [PROMPTED_STORAGE_KEY]);
+});
+
+test('withdrawing after the prompt keeps the prompted flag so it never reappears', async () => {
+  const mem = memoryStore();
+  const c = createConsentStore(mem);
+  await c.markPrompted();
+  await c.set('granted');
+  await c.set('denied');
+  assert.equal(mem.data.get(PROMPTED_STORAGE_KEY), '1');
+});

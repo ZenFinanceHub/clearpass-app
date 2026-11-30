@@ -3,7 +3,7 @@
  * scripts/lib tests run it under plain Node). src/analyticsConsent.ts wires it
  * to AsyncStorage.
  */
-import { ANALYTICS_STORAGE_KEYS, CONSENT_STORAGE_KEY, parseConsent, type AnalyticsConsent } from './analyticsEvents.ts';
+import { ANALYTICS_STORAGE_KEYS, CONSENT_STORAGE_KEY, PROMPTED_STORAGE_KEY, parseConsent, type AnalyticsConsent } from './analyticsEvents.ts';
 
 export interface KeyValueStore {
   getItem(key: string): Promise<string | null>;
@@ -52,6 +52,21 @@ export function createConsentStore(store: KeyValueStore) {
         } catch {
           // Best effort; collection has already stopped.
         }
+      }
+    },
+    /** True once the one-time existing-user prompt was shown. Unreadable storage counts as shown (never nag). */
+    async wasPrompted(): Promise<boolean> {
+      try {
+        return (await store.getItem(PROMPTED_STORAGE_KEY)) === '1';
+      } catch {
+        return true;
+      }
+    },
+    async markPrompted(): Promise<void> {
+      try {
+        await store.setItem(PROMPTED_STORAGE_KEY, '1');
+      } catch {
+        // Asked again next launch at worst.
       }
     },
     subscribe(fn: (c: AnalyticsConsent | null) => void): () => void {

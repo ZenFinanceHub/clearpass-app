@@ -218,6 +218,18 @@ export const ANALYTICS_STORAGE_KEYS = ['@clearpass/anon_id', '@clearpass/funnel_
 /** The consent record itself (a strictly-necessary record of the user's choice, not an analytics identifier). */
 export const CONSENT_STORAGE_KEY = '@clearpass/analytics_consent';
 
+/** Remembers that the one-time prompt for existing users has been shown (not an analytics identifier). */
+export const PROMPTED_STORAGE_KEY = '@clearpass/analytics_prompted';
+
+/**
+ * The one-time prompt for people who already finished onboarding before the
+ * consent step existed: only while nothing has been decided and we have not
+ * asked yet. Dismissing it leaves analytics OFF and it is not shown again.
+ */
+export function shouldPromptExistingUser(consent: AnalyticsConsent | null | undefined, prompted: boolean | undefined): boolean {
+  return consent === null && prompted === false;
+}
+
 export type SafeProps = Record<string, string | number | boolean>;
 
 function valueOk(spec: PropSpec, v: unknown): boolean {
