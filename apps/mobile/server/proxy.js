@@ -49,6 +49,7 @@ const {
 } = require('./lib/instructorVerification');
 const { grantInstructorProForUser } = require('./lib/grantInstructorPro');
 const { deleteInstructorDocuments } = require('./lib/instructorDocuments');
+const { assertRecipientAllowed } = require('./lib/emailRecipientGuard');
 const { deleteAnalyticsForUser } = require('./lib/accountAnalyticsDeletion');
 const { purgeOldFunnelEvents } = require('./lib/analyticsRetention');
 const { isE2EUser } = require('./lib/e2e');
@@ -2264,6 +2265,8 @@ app.get('/api/instructor/payout-proof', async (req, res) => {
 async function sendEmail({ to, subject, html, text, from: fromOverride, replyTo, headers }) {
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey) throw new Error('RESEND_API_KEY not set');
+  // Non-production servers may only email an explicit allow-list (no-op in production).
+  assertRecipientAllowed(to);
   const from = fromOverride || process.env.RESEND_FROM_EMAIL || 'onboarding@resend.dev';
   const payload = { from, to: [to], subject, html };
   if (text) payload.text = text;
