@@ -90,7 +90,9 @@ test('journey-start threshold: < 10 answers and no mock; a mock or 10 answers en
   assert.equal(at(9).journeyStart, true);
   assert.match(at(9).journeyLine, /Answer 1 more question to/);
   assert.equal(at(10).journeyStart, false);
-  assert.equal(at(10).badge, 'Readiness estimate 3%'); // D23 wording
+  assert.equal(at(10).badge, 'Journey started'); // D26: estimate 3% is below the floor of 10
+  const above = buildHomeViewModel(base({ ...f.progress, totalQuestionsAnswered: 10, mockTestHistory: [] }, { readinessScore: 25 })).roadmap;
+  assert.equal(above.badge, 'Readiness estimate 25%'); // D23 wording, at or above the floor
   assert.equal(at(10).journeyLine, null);
   assert.equal(at(3, [{ passed: false, score: 10, takenAt: NOW.toISOString() }]).journeyStart, false);
 });

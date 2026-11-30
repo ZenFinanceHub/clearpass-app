@@ -27,6 +27,7 @@ import { copy, PRO_BENEFITS, topicName } from './homeCopy.ts';
 import { formatTestDateTime } from '../scheduledMocks.ts';
 import { QOTD_XP } from '../qotd.ts';
 import { greetingTitle } from '../displayName.ts';
+import { LOW_READINESS_FLOOR } from '../readinessFloor.ts';
 
 export type HomePlatform = 'ios' | 'android' | 'web';
 /** Existing Pip artwork poses (apps/mobile/assets/pip). No others exist. */
@@ -295,7 +296,8 @@ export function buildHomeViewModel(input: HomeInputs): HomeViewModel {
   const roadmap = {
     value,
     journeyStart,
-    badge: journeyStart ? copy.roadmap.journeyBadge : copy.roadmap.readyBadge(value),
+    // D26: below the low-readiness floor the learner sees the journey-start state, not a bare small number.
+    badge: journeyStart || value < LOW_READINESS_FLOOR ? copy.roadmap.journeyBadge : copy.roadmap.readyBadge(value),
     journeyLine: journeyStart && state !== 'loading' ? copy.roadmap.journeyLine(JOURNEY_START_QUESTIONS - answered) : null,
     explainer: copy.roadmap.explainer,
   };

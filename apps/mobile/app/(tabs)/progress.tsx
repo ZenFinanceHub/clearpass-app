@@ -33,6 +33,7 @@ import { Colors } from '@/src/constants/theme';
 import { Icon } from '@/src/ui/Icon';
 import { pick, readinessCopy } from '@/src/readinessCopy';
 import { goalDate, headlineReadiness, learnerReadiness } from '@/src/readinessData';
+import { lowReadinessDisplay } from '@/src/readinessFloor';
 import { topicMasteryRows } from '@/src/topicLabels';
 
 
@@ -529,6 +530,7 @@ function CircularProgress({ pct, p }: { pct: number; p: ProgressPalette | null }
   const clamp = Math.min(100, Math.max(0, pct));
   const color     = clamp >= 70 ? '#10B981' : clamp >= 45 ? '#F59E0B' : '#EF4444';
   const textColor = toneColor(scoreTone(clamp), p);
+  const low = lowReadinessDisplay(clamp);
   const GREY  = p ? p.c.chart.track : '#E5E7EB';
   const NONE  = 'transparent';
 
@@ -555,8 +557,17 @@ function CircularProgress({ pct, p }: { pct: number; p: ProgressPalette | null }
       </View>
       {/* Text sits below the clipped arc */}
       <View style={styles.circleTextBox}>
-        <Text style={[styles.circleNum, { color: textColor }]} testID="pp-probability">{`${clamp}%`}</Text>
-        <Text style={[styles.circleNumLabel, p?.sub]}>{pick(readinessCopy.progress.gaugeLabel, uiV2)}</Text>
+        {low.low ? (
+          <>
+            <Text style={[styles.circleNum, { color: textColor, fontSize: 18 }]} testID="pp-headline">{low.headline}</Text>
+            <Text style={[styles.circleNumLabel, p?.sub]} testID="pp-probability">{low.secondary}</Text>
+          </>
+        ) : (
+          <>
+            <Text style={[styles.circleNum, { color: textColor }]} testID="pp-probability">{low.headline}</Text>
+            <Text style={[styles.circleNumLabel, p?.sub]}>{pick(readinessCopy.progress.gaugeLabel, uiV2)}</Text>
+          </>
+        )}
       </View>
     </View>
   );
