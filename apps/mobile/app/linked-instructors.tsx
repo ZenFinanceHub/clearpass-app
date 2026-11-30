@@ -328,7 +328,11 @@ function LearnerModeView({
         </>
       )}
 
-      <Text style={[styles.dashTitle, { color: theme.textColor }]}>{'Linked Instructors'}</Text>
+      {/* The screen header already says "Linked Instructors" (UX-R item 13), so
+          this section only gets a heading when the requests section sits above it. */}
+      {pendingInvites.length > 0 && (
+        <Text style={[styles.dashTitle, { color: theme.textColor }]}>{'Currently linked'}</Text>
+      )}
       <Text style={[styles.learnerModeSub, { color: theme.subTextColor }]}>
         {'These people can view your progress on ClearPass.'}
       </Text>

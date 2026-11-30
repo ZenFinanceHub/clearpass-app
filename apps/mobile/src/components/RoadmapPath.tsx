@@ -8,6 +8,8 @@ import type { UserProgress } from '@clearpass/core';
 import { Colors } from '@/src/constants/theme';
 // The single reduced-motion hook (OS setting; plus the in-app toggle with ui_v2 on).
 import { useReduceMotion } from '@/src/design/ThemeProvider';
+import { uiV2 } from '@/src/uiFlags';
+import { isTestReady } from '@/src/readinessData';
 
 // ─── Driver's-view roadmap ───────────────────────────────────────────────────
 // The learner looks out through a windscreen at a road running to the horizon.
@@ -305,7 +307,11 @@ export default function RoadmapPath({ progress, passProbability, pipMood = 'happ
   const finishBy     = groundY(finishS);
   const finishPostH  = Math.max(14, finishS * height * 0.62);
   const finishHalf   = roadHalf(finishS) * 1.08;
-  const finishLabel  = arrived ? "You're test ready" : finishIsNext ? 'Next: Test ready' : 'Test ready';
+  // D24 (ui_v2): the fourth milestone (a mock passed at some point) stays
+  // reached, but "You're test ready" also needs the current readiness
+  // estimate at the Test Ready threshold, which can fall again.
+  const nowReady     = arrived && (!uiV2 || isTestReady(pct));
+  const finishLabel  = nowReady ? "You're test ready" : finishIsNext ? 'Next: Test ready' : 'Test ready';
 
   // ── Ambient motion ──
   const pulse = useRef(new Animated.Value(0)).current;
@@ -345,8 +351,9 @@ export default function RoadmapPath({ progress, passProbability, pipMood = 'happ
 
   const passed = Math.min(current, TOTAL_MILESTONES);
   const a11y =
-    `Your progress. ${pct} percent ready. ${passed} of ${TOTAL_MILESTONES} milestones passed. ` +
-    (arrived ? 'You are test ready.' : `Next: ${next ? next.label : 'Test ready'}.`);
+    (uiV2 ? `Your progress. Readiness estimate ${pct} percent. ` : `Your progress. ${pct} percent ready. `) +
+    `${passed} of ${TOTAL_MILESTONES} milestones passed. ` +
+    (nowReady ? 'You are test ready.' : arrived ? 'All milestones reached.' : `Next: ${next ? next.label : 'Test ready'}.`);
 
   return (
     <View
@@ -533,17 +540,19 @@ export default function RoadmapPath({ progress, passProbability, pipMood = 'happ
               </Svg>
             </View>
           ))}
-          <Text style={[styles.mirrorText, passed === 0 && styles.mirrorTextIdle]}>
-            {`${passed}/${TOTAL_MILESTONES} passed`}
+          <Text style={[styles.mirrorText, passed === 0 && styles.mirrorTextIdle]} testID="roadmap-milestones">
+            {/* UX-R round 2: "3/4 passed" read as passed mock tests. These are
+                the four road milestones (Road signs, Rules, Hazards, Test ready). */}
+            {uiV2 ? `${passed} of ${TOTAL_MILESTONES} milestones` : `${passed}/${TOTAL_MILESTONES} passed`}
           </Text>
         </View>
       </View>
 
       {/* ── Gauge readout ── */}
-      <Text style={[styles.gaugeValue, { left: gaugeX - gaugeR, width: gaugeR * 2, top: gaugeY - gaugeR * 0.68 }]}>
+      <Text style={[styles.gaugeValue, { left: gaugeX - gaugeR, width: gaugeR * 2, top: gaugeY - gaugeR * 0.68 }]} testID="roadmap-gauge-value">
         {`${pct}%`}
       </Text>
-      <Text style={[styles.gaugeCaption, { left: gaugeX + gaugeR + 7, top: gaugeY - 15 }]}>{'ready'}</Text>
+      <Text style={[styles.gaugeCaption, { left: gaugeX + gaugeR + 7, top: gaugeY - 15 }]}>{uiV2 ? 'estimate' : 'ready'}</Text>
 
       {/* ── Pip rides on the dashboard ── */}
       <Animated.View

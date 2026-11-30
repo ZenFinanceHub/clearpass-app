@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert';
 import {
   scheduledMockList, parseScheduledMocks, testDateRow, SCHEDULED_MOCKS_EMPTY,
+  testDaySubtitle, TEST_DAY_DEFAULT_SUBTITLE,
 } from '../../src/scheduledMocks.ts';
 
 const NOW = new Date(2026, 10, 26, 12, 0, 0); // 26 Nov 2026, 12:00 local
@@ -45,4 +46,19 @@ test('theory test date row from the existing test date (future only)', () => {
   assert.equal(testDateRow(day(10, 20), NOW), null);
   assert.equal(testDateRow(null, NOW), null);
   assert.equal(testDateRow('garbage', NOW), null);
+});
+
+test('Test Day Mode row (UX-R 16 option 1): personalised only within 7 days of the test', () => {
+  assert.equal(testDaySubtitle(null), TEST_DAY_DEFAULT_SUBTITLE);
+  assert.equal(testDaySubtitle(undefined), TEST_DAY_DEFAULT_SUBTITLE);
+  assert.equal(testDaySubtitle(8), TEST_DAY_DEFAULT_SUBTITLE);
+  assert.equal(testDaySubtitle(21), TEST_DAY_DEFAULT_SUBTITLE);
+  assert.equal(testDaySubtitle(-1), TEST_DAY_DEFAULT_SUBTITLE);
+  assert.equal(testDaySubtitle(7), 'Your test is in 7 days: get ready');
+  assert.equal(testDaySubtitle(5), 'Your test is in 5 days: get ready');
+  assert.equal(testDaySubtitle(2), 'Your test is in 2 days: get ready');
+  assert.equal(testDaySubtitle(1), 'Your test is tomorrow: get ready');
+  assert.equal(testDaySubtitle(0), 'Your test is today: open your checklist');
+  const row = testDateRow(new Date(2026, 11, 1).toISOString(), NOW);
+  assert.equal(testDaySubtitle(row.daysLeft), 'Your test is in 5 days: get ready');
 });

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Linking,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -10,7 +11,12 @@ import {
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as WebBrowser from 'expo-web-browser';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { uiV2 } from '@/src/uiFlags';
+import { useDesignTheme } from '@/src/design';
+import { Button, Icon, Text as V2Text } from '@/src/ui';
+import { PAYWALL_COPY, paywallBackTarget, parsePaywallFeature } from '@/src/paywallNav';
 import { getAccessToken } from '@/src/getAccessToken';
 import { getProxyUrl } from '@/src/proxyUrl';
 import { Colors } from '@/src/constants/theme';
@@ -44,6 +50,13 @@ const FEATURES = [
 
 
 export default function PaywallScreen() {
+  // Which feature sent the learner here and where to return (src/paywallNav).
+  // Wording and navigation only: plans, prices and purchase handling below are unchanged.
+  const params = useLocalSearchParams<{ feature?: string; from?: string }>();
+  const feature = parsePaywallFeature(params.feature);
+  const featureCopy = PAYWALL_COPY[feature];
+  const design = useDesignTheme();
+  const insets = useSafeAreaInsets();
   // Reactive: readiness resolves asynchronously after boot, so this must
   // re-render when it lands rather than freezing whatever was true at
   // first paint.
@@ -268,20 +281,42 @@ export default function PaywallScreen() {
     setRetrying(false);
   }
 
+  // Back to where the learner was: in-app history first; after a cold load,
+  // deep link or web refresh there is none, so the `from` the entry point
+  // passed (a validated in-app path), else Home.
   function handleMaybeLater() {
-    if (router.canGoBack()) {
-      router.back();
-    } else {
-      router.replace('/(tabs)/home');
-    }
+    const target = paywallBackTarget({ canGoBack: router.canGoBack(), from: params.from });
+    if (target.kind === 'back') router.back();
+    else router.replace(target.path as never);
   }
 
+  const v2Text = uiV2 ? { color: design.colors.text.primary } : null;
+  const v2Link = uiV2 ? { color: design.colors.text.link } : null;
+
   return (
-    <ScrollView style={styles.scroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+    <View style={{ flex: 1, backgroundColor: uiV2 ? design.colors.bg.canvas : '#F7F8FA' }}>
+    {uiV2 && (
+      // ClearPass 2.0: a close control that is always on screen, top left,
+      // returning to where the learner was (see handleMaybeLater).
+      <View style={[styles.v2TopBar, { paddingTop: insets.top + 8 }]}>
+        <Pressable
+          onPress={handleMaybeLater}
+          accessibilityRole="button"
+          accessibilityLabel="Close"
+          accessibilityHint="Returns to where you were"
+          testID="paywall-close"
+          hitSlop={8}
+          style={({ pressed }) => [styles.v2Close, { backgroundColor: design.colors.bg.card, borderColor: design.colors.border.default, opacity: pressed ? 0.8 : 1 }]}
+        >
+          <Icon name="close" size={22} color={design.colors.text.primary} />
+        </Pressable>
+      </View>
+    )}
+    <ScrollView style={[styles.scroll, uiV2 && { backgroundColor: design.colors.bg.canvas }]} contentContainerStyle={[styles.content, uiV2 && styles.contentV2]} showsVerticalScrollIndicator={false}>
       {/* Test mode banner */}
       {isTestMode && (
         <View style={styles.testBanner}>
-          <Text style={styles.testBannerText}>{'[!] Test mode -- no real charges'}</Text>
+          <Text style={styles.testBannerText}>{'⚠️ Test mode: no real charges'}</Text>
         </View>
       )}
 
@@ -293,6 +328,18 @@ export default function PaywallScreen() {
       )}
 
       {/* Header */}
+      {uiV2 ? (
+        <View style={styles.header}>
+          <Pip size={84} mood={'celebrate'} />
+          <V2Text variant="display" weight={700} align="center" testID="paywall-headline">
+            {feature === 'general' && offerTrial ? `Try Pro free for ${offerTrial} days` : featureCopy.headline}
+          </V2Text>
+          <V2Text variant="body" color="secondary" align="center">{featureCopy.sub}</V2Text>
+          {feature !== 'general' && offerTrial ? <V2Text variant="bodyStrong" weight={700} color="brand" align="center">{`Try Pro free for ${offerTrial} days`}</V2Text> : null}
+          {scoreLine ? <V2Text variant="body" weight={700} color="brand" align="center">{scoreLine}</V2Text> : null}
+          {urgencyLine ? <V2Text variant="body" weight={700} color="brand" align="center">{urgencyLine}</V2Text> : null}
+        </View>
+      ) : (
       <View style={styles.header}>
         <Pip size={84} mood={'celebrate'} />
         <Text style={styles.headerTitle}>{offerTrial ? `Try Pro free for ${offerTrial} days` : 'Go Pro'}</Text>
@@ -302,13 +349,16 @@ export default function PaywallScreen() {
         {scoreLine ? <Text style={styles.urgencyText}>{scoreLine}</Text> : null}
         {urgencyLine ? <Text style={styles.urgencyText}>{urgencyLine}</Text> : null}
       </View>
+      )}
 
       {/* Feature list */}
-      <View style={styles.featureList}>
+      <View style={[styles.featureList, uiV2 && { backgroundColor: design.colors.bg.card, borderColor: design.colors.border.default, borderWidth: 1 }]}>
         {FEATURES.map((feat) => (
           <View key={feat} style={styles.featureRow}>
-            <Text style={styles.featureCheck}>{'✅'}</Text>
-            <Text style={styles.featureText}>{feat}</Text>
+            {uiV2
+              ? <Icon name="checkmark-circle" size={20} color={design.colors.status.success} />
+              : <Text style={styles.featureCheck}>{'✅'}</Text>}
+            <Text style={[styles.featureText, v2Text]}>{feat}</Text>
           </View>
         ))}
       </View>
@@ -438,7 +488,7 @@ export default function PaywallScreen() {
               accessibilityRole="link"
               accessibilityLabel="Terms of Use"
             >
-              <Text style={styles.legalLink}>{'Terms of Use'}</Text>
+              <Text style={[styles.legalLink, v2Link]}>{'Terms of Use'}</Text>
             </TouchableOpacity>
             <Text style={styles.legalSeparator}>{'·'}</Text>
             <TouchableOpacity
@@ -447,7 +497,7 @@ export default function PaywallScreen() {
               accessibilityRole="link"
               accessibilityLabel="Privacy Policy"
             >
-              <Text style={styles.legalLink}>{'Privacy Policy'}</Text>
+              <Text style={[styles.legalLink, v2Link]}>{'Privacy Policy'}</Text>
             </TouchableOpacity>
           </View>
 
@@ -465,24 +515,32 @@ export default function PaywallScreen() {
             >
               {restoring
                 ? <ActivityIndicator color={Colors.indigo} />
-                : <Text style={styles.restoreText}>{'Restore Purchases'}</Text>
+                : <Text style={[styles.restoreText, v2Link]}>{'Restore Purchases'}</Text>
               }
             </TouchableOpacity>
           )}
 
-          {notice.length > 0 && <Text style={styles.noticeText}>{notice}</Text>}
+          {notice.length > 0 && <Text style={[styles.noticeText, v2Text]}>{notice}</Text>}
         </View>
       )}
 
+      {uiV2 ? (
+        <Button label="Maybe later" variant="ghost" onPress={handleMaybeLater} testID="paywall-maybe-later" />
+      ) : (
       <TouchableOpacity style={styles.skipBtn} onPress={handleMaybeLater} activeOpacity={0.7}>
         <Text style={styles.skipText}>{'Maybe later'}</Text>
       </TouchableOpacity>
+      )}
     </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   scroll: { flex: 1, backgroundColor: '#F7F8FA' },
+  v2TopBar: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 10, paddingHorizontal: 16, flexDirection: 'row' },
+  v2Close: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', borderWidth: 1 },
+  contentV2: { paddingTop: 72, maxWidth: 560, width: '100%', alignSelf: 'center' },
   content: {
     paddingHorizontal: 24,
     paddingTop: 60,

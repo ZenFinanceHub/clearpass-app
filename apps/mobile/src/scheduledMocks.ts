@@ -78,3 +78,15 @@ export function testDateRow(
   if (daysLeft < 0) return null;
   return { label: 'Your theory test', when: `${d.getDate()} ${MONTHS_SHORT[d.getMonth()]} ${d.getFullYear()}`, daysLeft };
 }
+
+/**
+ * Test Day Mode row on the Tests hub (UX-R 16, option 1): personalised when
+ * the test is within seven days, otherwise the standing description.
+ */
+export const TEST_DAY_DEFAULT_SUBTITLE = 'Checklist, calm breathing and last-minute tips';
+export function testDaySubtitle(daysLeft: number | null | undefined): string {
+  if (daysLeft === null || daysLeft === undefined || !Number.isFinite(daysLeft) || daysLeft < 0 || daysLeft > 7) return TEST_DAY_DEFAULT_SUBTITLE;
+  if (daysLeft === 0) return 'Your test is today: open your checklist';
+  if (daysLeft === 1) return 'Your test is tomorrow: get ready';
+  return `Your test is in ${daysLeft} days: get ready`;
+}

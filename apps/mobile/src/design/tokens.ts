@@ -161,26 +161,78 @@ const DARK: ColorTokens = {
   nav: { bg: '#111827', activeBg: '#1E1B4B', activeText: '#A5B4FC', text: palette.darkSecondaryText },
 };
 
+/**
+ * High Contrast (the existing Profile › Accessibility setting).
+ *
+ * Every text role reaches 7:1 (WCAG AAA) on every surface it can sit on,
+ * tinted surfaces collapse to the plain surface (no low-contrast tints),
+ * every border is full-strength, and interactive colours are deepened
+ * (light) or lightened (dark) so filled controls and links also clear 7:1.
+ * scripts/lib/highContrastTokens.test.mjs enforces this.
+ */
+const HC_LIGHT: Omit<ColorTokens, 'scheme' | 'promo'> = {
+  bg: { canvas: palette.white, card: palette.white, subtle: palette.white, brandSubtle: palette.white, secondarySubtle: palette.white, goldSubtle: palette.white },
+  text: {
+    primary: '#000000', secondary: '#000000', secondaryOnTint: '#000000',
+    onPrimary: palette.white, onSecondary: palette.white, onGold: '#000000',
+    link: palette.indigoDeep, brand: palette.indigoDeep, secondaryBrand: '#134E4A',
+  },
+  brand: { primary: palette.indigoDeep, deep: '#1E1B4B', secondary: '#134E4A' },
+  accent: { gold: palette.gold },
+  status: {
+    success: '#065F46', successBg: palette.white,
+    error: '#7F1D1D', errorBg: palette.white,
+    warning: '#78350F', warningBg: palette.white,
+    info: '#1E3A8A', infoBg: palette.white,
+  },
+  border: { default: '#000000', strong: '#000000' },
+  focus: { ring: '#000000' },
+  chart: { track: '#D1D5DB', fill: palette.indigoDeep, success: '#065F46' },
+  nav: { bg: palette.white, activeBg: palette.indigoDeep, activeText: palette.white, text: '#000000' },
+};
+
+const HC_DARK: Omit<ColorTokens, 'scheme' | 'promo'> = {
+  bg: { canvas: '#000000', card: '#000000', subtle: '#000000', brandSubtle: '#000000', secondarySubtle: '#000000', goldSubtle: '#000000' },
+  text: {
+    primary: palette.white, secondary: palette.white, secondaryOnTint: palette.white,
+    onPrimary: '#000000', onSecondary: '#000000', onGold: '#000000',
+    link: '#C7D2FE', brand: '#C7D2FE', secondaryBrand: '#99F6E4',
+  },
+  brand: { primary: '#C7D2FE', deep: '#E0E7FF', secondary: '#99F6E4' },
+  accent: { gold: palette.gold },
+  status: {
+    success: '#6EE7B7', successBg: '#000000',
+    error: '#FCA5A5', errorBg: '#000000',
+    warning: '#FCD34D', warningBg: '#000000',
+    info: '#BFDBFE', infoBg: '#000000',
+  },
+  border: { default: palette.white, strong: palette.white },
+  focus: { ring: palette.white },
+  chart: { track: '#4B5563', fill: '#C7D2FE', success: '#6EE7B7' },
+  nav: { bg: '#000000', activeBg: '#C7D2FE', activeText: '#000000', text: palette.white },
+};
+
 export function buildColorTokens({ scheme, highContrast = false, cream = false }: ColorOptions): ColorTokens {
   const base = scheme === 'dark' ? DARK : LIGHT;
+  const hc = highContrast ? (scheme === 'dark' ? HC_DARK : HC_LIGHT) : null;
+  const src = hc ? { ...base, ...hc } : base;
   const t: ColorTokens = {
-    ...base,
-    bg: { ...base.bg },
-    text: { ...base.text },
-    border: { ...base.border },
-    nav: { ...base.nav },
+    ...src,
+    bg: { ...src.bg },
+    text: { ...src.text },
+    status: { ...src.status },
+    border: { ...src.border },
+    nav: { ...src.nav },
   };
+  // Cream stays available with High Contrast: black on cream is 19.6:1.
   if (scheme === 'light' && cream) t.bg.canvas = palette.cream;
-  if (highContrast) {
-    const strong = scheme === 'dark' ? '#FFFFFF' : '#000000';
-    t.text.primary = strong;
-    t.text.secondary = strong;
-    t.text.secondaryOnTint = strong;
-    t.nav.text = strong;
-    t.border.default = strong;
-    t.border.strong = strong;
-  }
   return t;
+}
+
+/** Stroke widths: High Contrast makes every outline and focus ring heavier. */
+export interface StrokeTokens { hairline: number; control: number; focus: number }
+export function buildStrokes(highContrast = false): StrokeTokens {
+  return highContrast ? { hairline: 2, control: 2, focus: 3 } : { hairline: 1, control: 1.5, focus: 2 };
 }
 
 // ─── Pairs that must pass AA (enforced by scripts/lib/designTokens.test.mjs) ─

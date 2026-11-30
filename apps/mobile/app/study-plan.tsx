@@ -32,12 +32,13 @@ const PACE_COLORS: Record<StudyPace, string> = {
 };
 
 const TASK_ICONS: Record<string, string> = {
-  questions: '[Q]',
-  mock:      '[M]',
-  hazard:    '[H]',
-  rest:      '[z]',
-  revision:  '[R]',
-  weakspots: '[!]',
+  // Same glyphs as the AI plan (app/studyplan.tsx TASK_ICONS).
+  questions: '📝',
+  mock:      '🎯',
+  hazard:    '⚠️',
+  rest:      '😴',
+  revision:  '📚',
+  weakspots: '💪',
 };
 
 const TASK_LABELS: Record<string, string> = {
@@ -85,7 +86,7 @@ function DayCard({ plan, isToday }: { plan: SimpleStudyPlan['weekPlan'][0]; isTo
         {plan.dayName}
       </Text>
       <Text style={[styles.dayIcon, { opacity: isRest ? 0.4 : 1 }]}>
-        {TASK_ICONS[plan.task.type] ?? '[?]'}
+        {TASK_ICONS[plan.task.type] ?? '📝'}
       </Text>
       <Text style={[styles.dayType, { color: isToday ? '#FFFFFF' : (isRest ? theme.subTextColor : theme.textColor) }]} numberOfLines={2}>
         {isRest ? 'Rest' : plan.task.durationMins + 'm'}
@@ -220,7 +221,7 @@ export default function StudyPlanScreen() {
             activeOpacity={0.9}
           >
             <View style={styles.todayCardLeft}>
-              <Text style={styles.todayIcon}>{TASK_ICONS[plan.todayTask.type] ?? '[?]'}</Text>
+              <Text style={styles.todayIcon}>{TASK_ICONS[plan.todayTask.type] ?? '📝'}</Text>
               <View style={styles.todayCardText}>
                 <Text style={styles.todayTaskLabel}>{TASK_LABELS[plan.todayTask.type] ?? plan.todayTask.type}</Text>
                 {plan.todayTask.topic && (

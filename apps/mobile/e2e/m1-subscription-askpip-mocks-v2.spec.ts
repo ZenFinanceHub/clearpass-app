@@ -1,23 +1,22 @@
-import { test, expect } from './support';
 import type { Page } from '@playwright/test';
-import { FLAG_OFF, isLocalBase, seed, stubBackend, dismissCelebrations } from './support/stubBackend';
+import { test, expect, FLAG_OFF, LOCAL_EXPORT, seed, stubBackend, dismissCelebrations } from './support';
 
 /**
  * ClearPass 2.0 (ui_v2) M1: Profile subscription card, "Ask Pip about this"
  * on results, and the full scheduled-mock list on the Tests hub.
  *
- * STUBBED BACKEND, synthetic data only (e2e/support/stubBackend.ts): runs
- * ONLY against a localhost build (BASE_URL) and answers every non-local
- * request in the browser, so nothing leaves the machine. The tutor's
+ * STUBBED BACKEND, synthetic data only (e2e/support): every Supabase
+ * and API request, production or local, is answered in the browser and
+ * never sent; anything else is aborted. The tutor's
  * existing /api/explain call is answered with a canned synthetic reply.
  *
- *   BASE_URL=http://127.0.0.1:8131 npx playwright test e2e/m1-subscription-askpip-mocks-v2.spec.ts
- *
- * With E2E_UI_V2=0 against a flag-off export it checks the old screens are
- * unchanged instead.
+ * Against a ui_v2 export it checks the new screens; against a flag-off
+ * export (EXPO_PUBLIC_UI_V2 unset, or any production-config export) it checks
+ * the old screens are unchanged instead.
+ * How to run against each export: e2e/README.md ("ClearPass 2.0 specs").
  */
 
-test.skip(!isLocalBase, 'runs only against a localhost BASE_URL (never production)');
+test.skip(!LOCAL_EXPORT, 'signs in a synthetic learner: local export only (not E2E_REMOTE_BASE_URL)');
 
 const PRO_UNTIL = '2027-02-12T12:00:00.000Z';
 const inDays = (d: number, h: number) => {
@@ -47,10 +46,9 @@ async function settleCelebrations(page: Page) {
 test.describe('ui_v2 on', () => {
   test.skip(FLAG_OFF, 'flag-off build');
 
-  test('Profile: free plan shows Upgrade (existing paywall); no Restore on web', async ({ page, context }) => {
-    const contacted: string[] = [];
-    await stubBackend(context, contacted, { cloudProgress: { isPro: false } });
-    await seed(page);
+  test('Profile: free plan shows Upgrade (existing paywall); no Restore on web', async ({ page, network }) => {
+    stubBackend(network, { cloudProgress: { isPro: false } });
+    await seed(page, network);
     await page.goto('/settings');
     await dismissCelebrations(page);
     const card = page.getByTestId('subscription-card');
@@ -62,10 +60,9 @@ test.describe('ui_v2 on', () => {
     await expect(page).toHaveURL(/\/paywall/);
   });
 
-  test('Profile: a web (Stripe) one-off purchase shows what was bought, with no management link', async ({ page, context }) => {
-    const contacted: string[] = [];
-    await stubBackend(context, contacted, { cloudProgress: { isPro: true, proSource: 'stripe', proExpiresAt: PRO_UNTIL } });
-    await seed(page);
+  test('Profile: a web (Stripe) one-off purchase shows what was bought, with no management link', async ({ page, network }) => {
+    stubBackend(network, { cloudProgress: { isPro: true, proSource: 'stripe', proExpiresAt: PRO_UNTIL } });
+    await seed(page, network);
     await page.goto('/settings');
     await dismissCelebrations(page);
     const card = page.getByTestId('subscription-card');
@@ -78,10 +75,9 @@ test.describe('ui_v2 on', () => {
     await expect(card.locator('a[href]')).toHaveCount(0);
   });
 
-  test('Profile: an app-store subscription seen on web says where to manage it (no link)', async ({ page, context }) => {
-    const contacted: string[] = [];
-    await stubBackend(context, contacted, { cloudProgress: { isPro: true, proSource: 'iap', proExpiresAt: PRO_UNTIL } });
-    await seed(page);
+  test('Profile: an app-store subscription seen on web says where to manage it (no link)', async ({ page, network }) => {
+    stubBackend(network, { cloudProgress: { isPro: true, proSource: 'iap', proExpiresAt: PRO_UNTIL } });
+    await seed(page, network);
     await page.goto('/settings');
     await dismissCelebrations(page);
     const card = page.getByTestId('subscription-card');
@@ -89,15 +85,14 @@ test.describe('ui_v2 on', () => {
     await expect(card.getByTestId('subscription-manage')).toHaveCount(0);
   });
 
-  test('Tests hub: lists every upcoming scheduled mock, soonest first, and the test date', async ({ page, context }) => {
-    const contacted: string[] = [];
-    await stubBackend(context, contacted);
+  test('Tests hub: lists every upcoming scheduled mock, soonest first, and the test date', async ({ page, network }) => {
+    stubBackend(network);
     const mocks = [
       { id: 'later', dateTimeIso: inDays(5, 9), label: 'Final check', notifId: null },
       { id: 'past', dateTimeIso: inDays(-2, 9), label: 'Old one', notifId: null },
       { id: 'soon', dateTimeIso: inDays(1, 18), label: 'Evening mock', notifId: null },
     ];
-    await seed(page, {
+    await seed(page, network, {
       progress: { testDate: new Date(new Date().setHours(0, 0, 0, 0) + 20 * 86_400_000).toISOString() },
       extra: { '@clearpass/scheduled_mock_tests': JSON.stringify(mocks) },
     });
@@ -116,21 +111,19 @@ test.describe('ui_v2 on', () => {
     await expect(page).toHaveURL(/\/mock/);
   });
 
-  test('Tests hub: empty state when nothing is scheduled', async ({ page, context }) => {
-    const contacted: string[] = [];
-    await stubBackend(context, contacted);
-    await seed(page);
+  test('Tests hub: empty state when nothing is scheduled', async ({ page, network }) => {
+    stubBackend(network);
+    await seed(page, network);
     await page.goto('/tests');
     await dismissCelebrations(page);
     await expect(page.getByTestId('scheduled-mocks-empty')).toContainText('No mock tests scheduled', { timeout: 20000 });
   });
 
-  test('Practice results: "Ask Pip about this" on each incorrect question opens the tutor prefilled', async ({ page, context }) => {
+  test('Practice results: "Ask Pip about this" on each incorrect question opens the tutor prefilled', async ({ page, network }) => {
     test.setTimeout(120_000);
-    const contacted: string[] = [];
     const explain: unknown[] = [];
-    await stubBackend(context, contacted, { cloudProgress: { isPro: true }, explainRequests: explain });
-    await seed(page, { progress: { isPro: true } });
+    stubBackend(network, { cloudProgress: { isPro: true }, explainRequests: explain });
+    await seed(page, network, { progress: { isPro: true } });
     await page.goto('/practice?topic=Alertness&t=1');
     await dismissCelebrations(page);
     await expect(page.getByText(/Question 1 of/).first()).toBeVisible({ timeout: 20000 });
@@ -151,12 +144,11 @@ test.describe('ui_v2 on', () => {
     expect(body?.messages?.[0]?.content ?? '').toMatch(/^Can you explain this question: .+ - The correct answer is .+\. I answered .+\.$/);
   });
 
-  test('Mock review: "Ask Pip about this" on incorrect questions opens the tutor prefilled', async ({ page, context }) => {
+  test('Mock review: "Ask Pip about this" on incorrect questions opens the tutor prefilled', async ({ page, network }) => {
     test.setTimeout(120_000);
-    const contacted: string[] = [];
     const explain: unknown[] = [];
-    await stubBackend(context, contacted, { cloudProgress: { isPro: true }, explainRequests: explain });
-    await seed(page, { progress: { isPro: true } });
+    stubBackend(network, { cloudProgress: { isPro: true }, explainRequests: explain });
+    await seed(page, network, { progress: { isPro: true } });
     await page.goto('/mock');
     await dismissCelebrations(page);
     await page.getByText(/^Start (Free )?Quick Mock$/).first().click({ timeout: 20000 });
@@ -183,10 +175,9 @@ test.describe('ui_v2 on', () => {
 test.describe('ui_v2 off (unchanged)', () => {
   test.skip(!FLAG_OFF, 'set E2E_UI_V2=0 against a flag-off export');
 
-  test('Settings keeps the old subscription card; Tests hub redirects Home', async ({ page, context }) => {
-    const contacted: string[] = [];
-    await stubBackend(context, contacted, { cloudProgress: { isPro: true, proSource: 'stripe', proExpiresAt: PRO_UNTIL } });
-    await seed(page);
+  test('Settings keeps the old subscription card; Tests hub redirects Home', async ({ page, network }) => {
+    stubBackend(network, { cloudProgress: { isPro: true, proSource: 'stripe', proExpiresAt: PRO_UNTIL } });
+    await seed(page, network);
     await page.goto('/settings');
     await dismissCelebrations(page);
     await expect(page.getByText('★ ClearPass Pro', { exact: true })).toBeVisible({ timeout: 20000 });
@@ -197,11 +188,10 @@ test.describe('ui_v2 off (unchanged)', () => {
     await expect(page.getByTestId('scheduled-mocks')).toHaveCount(0);
   });
 
-  test('Mock review keeps the old per-question Ask Pip only (no "Ask Pip about this")', async ({ page, context }) => {
+  test('Mock review keeps the old per-question Ask Pip only (no "Ask Pip about this")', async ({ page, network }) => {
     test.setTimeout(120_000);
-    const contacted: string[] = [];
-    await stubBackend(context, contacted, { cloudProgress: { isPro: true } });
-    await seed(page, { progress: { isPro: true } });
+    stubBackend(network, { cloudProgress: { isPro: true } });
+    await seed(page, network, { progress: { isPro: true } });
     await page.goto('/mock');
     await dismissCelebrations(page);
     await page.getByText(/^Start (Free )?Quick Mock$/).first().click({ timeout: 20000 });

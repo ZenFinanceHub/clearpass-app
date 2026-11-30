@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { router } from 'expo-router';
 import { logFunnelEvent } from '@/src/funnel';
+import { useOnboardingTheme, type OnboardingTheme } from '@/src/design/useOnboardingTheme';
 import { askForFullReminders, ensureReminderDefaults, recordReminderAsk } from '@/src/notifications';
 
 /**
@@ -13,6 +14,7 @@ import { askForFullReminders, ensureReminderDefaults, recordReminderAsk } from '
  * again later.
  */
 export default function RemindersScreen() {
+  const styles = useStyles(true);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -70,18 +72,28 @@ export default function RemindersScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#0A0A0F' },
+
+/** UX-R item 10: one onboarding theme (Dark Mode, High Contrast, Cream, Large Text, Dyslexia Font). */
+function useStyles(legacyDarkScreen: boolean) {
+  const t = useOnboardingTheme(legacyDarkScreen);
+  return useMemo(() => makeStyles(t), [t]);
+}
+
+function makeStyles({ p, fs, fontFamily, letterSpacing, hairline }: OnboardingTheme) {
+  const f = { fontFamily, letterSpacing };
+  return StyleSheet.create({
+  container: { flex: 1, backgroundColor: p.bg },
   inner: { flexGrow: 1, paddingHorizontal: 28, paddingTop: 100, paddingBottom: 48, alignItems: 'center' },
   emoji: { fontSize: 64, marginBottom: 20 },
-  title: { fontSize: 26, fontWeight: '900', color: '#F1F0FF', textAlign: 'center', marginBottom: 10 },
-  subtitle: { fontSize: 15, color: '#9CA3AF', textAlign: 'center', lineHeight: 22, marginBottom: 28 },
-  points: { width: '100%', backgroundColor: '#13131A', borderRadius: 14, borderWidth: 1, borderColor: '#1F1F2E', padding: 16, gap: 10, marginBottom: 28 },
-  point: { fontSize: 15, color: '#F1F0FF' },
-  yesBtn: { width: '100%', backgroundColor: '#7B5EA7', borderRadius: 14, paddingVertical: 16, alignItems: 'center' },
+  title: { ...f, fontSize: fs(26), fontWeight: '900', color: p.text, textAlign: 'center', marginBottom: 10 },
+  subtitle: { ...f, fontSize: fs(15), color: p.textSecondary, textAlign: 'center', lineHeight: fs(22), marginBottom: 28 },
+  points: { width: '100%', backgroundColor: p.card, borderRadius: 14, borderWidth: hairline, borderColor: p.border, padding: 16, gap: 10, marginBottom: 28 },
+  point: { ...f, fontSize: fs(15), color: p.text },
+  yesBtn: { width: '100%', backgroundColor: p.primary, borderRadius: 14, paddingVertical: 16, alignItems: 'center' },
   disabled: { opacity: 0.6 },
-  yesText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
+  yesText: { ...f, color: p.onPrimary, fontSize: fs(16), fontWeight: '700' },
   skipLink: { paddingVertical: 14 },
-  skipText: { fontSize: 14, color: '#6B7280', textDecorationLine: 'underline' },
-  footnote: { fontSize: 12, color: '#4B5563', textAlign: 'center', marginTop: 8 },
-});
+  skipText: { ...f, fontSize: fs(14), color: p.link, textDecorationLine: 'underline' },
+  footnote: { ...f, fontSize: fs(12), color: p.textSecondary, textAlign: 'center', marginTop: 8 },
+  });
+}

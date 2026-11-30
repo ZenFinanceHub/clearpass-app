@@ -3,7 +3,7 @@
 // overrides go through `network.stub(...)` (see e2e/README.md).
 import type { Route } from '@playwright/test';
 import type { NetworkStub, StubContext } from './harness';
-import { RAILWAY_HOST } from './hosts';
+import { isApiUrl, isSupabaseUrl } from './hosts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -115,7 +115,8 @@ async function supabaseStorage(route: Route, _ctx: StubContext, path: string) {
 
 const supabaseStub: NetworkStub = {
   name: 'supabase',
-  match: (url) => url.hostname.endsWith('.supabase.co'),
+  // Any *.supabase.co, plus the configured (possibly local, loopback) project.
+  match: (url) => isSupabaseUrl(url),
   handle: async (route, ctx) => {
     if (ctx.request.method() === 'OPTIONS') return preflight(route);
     const p = ctx.url.pathname;
@@ -128,11 +129,11 @@ const supabaseStub: NetworkStub = {
   },
 };
 
-// ── Railway API (apps/mobile/server) ─────────────────────────────────────────
+// ── ClearPass API (apps/mobile/server): Railway, or the configured API origin ─
 
 const railwayStub: NetworkStub = {
   name: 'railway',
-  match: (url) => url.hostname === RAILWAY_HOST,
+  match: (url) => isApiUrl(url),
   handle: async (route, { harness, url, request }) => {
     if (request.method() === 'OPTIONS') return preflight(route);
     switch (url.pathname) {

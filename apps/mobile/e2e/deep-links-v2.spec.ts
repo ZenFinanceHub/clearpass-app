@@ -1,9 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { test, expect } from './support';
 import { MAPPED_ROUTES, routeLanding } from '../src/nav/routeMap';
 import { DOCUMENTED_DEEP_LINKS } from '../src/nav/deepLinkMap';
-import { FLAG_OFF, isLocalBase, seed, stubBackend, dismissCelebrations } from './support/stubBackend';
+import { test, expect, UI_V2, LOCAL_EXPORT, seed, stubBackend, dismissCelebrations } from './support';
 
 /**
  * M1 deep-link verification on a web export. Every route in
@@ -14,19 +13,20 @@ import { FLAG_OFF, isLocalBase, seed, stubBackend, dismissCelebrations } from '.
  * the route files). Run once against a ui_v2 export and once (E2E_UI_V2=0)
  * against a flag-off export.
  *
- * STUBBED BACKEND, synthetic data only (e2e/support/stubBackend.ts): every
- * non-local request is answered in the browser and never sent.
+ * STUBBED BACKEND, synthetic data only (e2e/support): every Supabase and API
+ * request, production or local, is answered in the browser and never sent;
+ * anything else is aborted. ui_v2 on/off follows the app env the export was
+ * built with (EXPO_PUBLIC_APP_ENV / EXPO_PUBLIC_UI_V2, see e2e/README.md):
  *
- *   BASE_URL=http://127.0.0.1:8131 npx playwright test e2e/deep-links-v2.spec.ts
- *   E2E_UI_V2=0 BASE_URL=http://127.0.0.1:8132 npx playwright test e2e/deep-links-v2.spec.ts
+ *   BASE_URL=http://localhost:8131 EXPO_PUBLIC_APP_ENV=local EXPO_PUBLIC_UI_V2=1 \
+ *     EXPO_PUBLIC_SUPABASE_URL=... EXPO_PUBLIC_SUPABASE_ANON_KEY=... \
+ *     npx playwright test e2e/deep-links-v2.spec.ts
  *
  * Links only a phone can open (clearpass://, universal / App Links) carry
  * their adb / xcrun command in src/nav/deepLinkMap.ts.
  */
 
-test.skip(!isLocalBase, 'runs only against a localhost BASE_URL (never production)');
-
-const UI_V2 = !FLAG_OFF;
+test.skip(!LOCAL_EXPORT, 'signs in a synthetic learner: local export only (not E2E_REMOTE_BASE_URL)');
 const appDir = path.resolve(__dirname, '../app');
 function routeFiles(): Set<string> {
   const out = new Set<string>();
@@ -51,16 +51,14 @@ const TAB_LABEL: Record<string, string> = UI_V2
 
 test.describe(`every mapped route lands on its screen and tab (ui_v2 ${UI_V2 ? 'on' : 'off'})`, () => {
   for (const r of MAPPED_ROUTES) {
-    test(r.path, async ({ page, context }) => {
-      // Known, pre-existing (on main too): /aitutor redirects to / on web.
-      // Tracked as F5 in docs/clearpass-2.0/04-craig-actions.md. Expected to
-      // fail until fixed; Playwright flags it the moment it starts passing.
-      test.fail(r.path === '/aitutor', 'F5: /aitutor redirects to / on web');
+    test(r.path, async ({ page, network }) => {
+      // /aitutor (F5) used to crash into the error boundary and land on /:
+      // the tutor screen called useBottomTabBarHeight() outside a tab bar.
+      // Fixed in UX-R; it is now an ordinary alias assertion below.
       const landing = routeLanding(r.path, FILES, UI_V2);
       expect(landing, `${r.path} resolves to a route file`).not.toBeNull();
-      const contacted: string[] = [];
-      await stubBackend(context, contacted);
-      await seed(page);
+      stubBackend(network);
+      await seed(page, network);
       const errors: string[] = [];
       page.on('pageerror', (e) => errors.push(e.message));
       await page.goto(r.path);
@@ -95,10 +93,9 @@ test.describe(`every mapped route lands on its screen and tab (ui_v2 ${UI_V2 ? '
 
 test.describe(`documented deep links open on web (ui_v2 ${UI_V2 ? 'on' : 'off'})`, () => {
   for (const l of DOCUMENTED_DEEP_LINKS.filter((x) => x.webPath)) {
-    test(l.url, async ({ page, context }) => {
-      const contacted: string[] = [];
-      await stubBackend(context, contacted);
-      await seed(page);
+    test(l.url, async ({ page, network }) => {
+      stubBackend(network);
+      await seed(page, network);
       await page.goto(l.webPath!);
       await page.waitForTimeout(1500);
       await expect(page.getByText('Unmatched Route')).toHaveCount(0);

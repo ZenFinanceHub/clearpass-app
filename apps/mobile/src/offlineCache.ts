@@ -86,12 +86,23 @@ export async function getCacheStatus(): Promise<CacheStatus> {
   return { questions: false, highwayCode: false, roadSigns: false, lastCached: '' };
 }
 
-async function patchStatus(partial: Partial<CacheStatus>): Promise<void> {
-  const current = await getCacheStatus();
-  await AsyncStorage.setItem(
-    STATUS_KEY,
-    JSON.stringify({ ...current, ...partial, lastCached: new Date().toISOString() }),
-  );
+// The three cache writers run in parallel (app/_layout.tsx, Settings). Each
+// patch is a read-modify-write of one key, so unserialised they overwrote
+// each other and the status kept only the last flag: `questions` stayed
+// false, and every launch showed "Downloading content for offline use..."
+// again (UX-R). Patches now run one after another.
+let statusQueue: Promise<void> = Promise.resolve();
+
+function patchStatus(partial: Partial<CacheStatus>): Promise<void> {
+  const run = statusQueue.then(async () => {
+    const current = await getCacheStatus();
+    await AsyncStorage.setItem(
+      STATUS_KEY,
+      JSON.stringify({ ...current, ...partial, lastCached: new Date().toISOString() }),
+    );
+  });
+  statusQueue = run.catch(() => {});
+  return run;
 }
 
 export async function getLastCacheTime(): Promise<string | null> {

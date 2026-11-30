@@ -2,23 +2,54 @@
 // '@playwright/test' directly — this `test` installs the network harness.
 import { test as base, expect } from '@playwright/test';
 import { NetworkHarness, formatUnexpected } from './harness';
+import { assertExportMatchesEnv } from './exportCheck';
 
 export { expect };
 export type { NetworkHarness, NetworkStub, RecordedRequest } from './harness';
 export { json } from './stubs';
-export { PRODUCTION_HOSTS, SUPABASE_HOST, RAILWAY_HOST } from './hosts';
+export {
+  PRODUCTION_HOSTS,
+  SUPABASE_HOST,
+  RAILWAY_HOST,
+  APP_CONFIG,
+  APP_SUPABASE_ORIGIN,
+  APP_API_ORIGIN,
+  SUPABASE_AUTH_STORAGE_KEY,
+  UI_V2,
+  FLAG_OFF,
+  isApiUrl,
+  isSupabaseUrl,
+} from './hosts';
 export { clientNavigate } from './navigation';
 export { seedLearner, seedLocalStorage, signInAs, syntheticProgress, STORAGE_KEYS } from './learner';
+export { stubBackend, seed, dismissCelebrations, USER, PROGRESS } from './stubBackend';
+export type { StubOptions } from './stubBackend';
 
 /** The deployed origin, only when explicitly opted in (see playwright.config.ts). */
 const REMOTE_ORIGIN = process.env.E2E_REMOTE_BASE_URL
   ? new URL(process.env.E2E_REMOTE_BASE_URL).origin
   : null;
 
-export const test = base.extend<{ network: NetworkHarness }>({
+/** True when pages come from the local export (not the E2E_REMOTE_BASE_URL opt-in). */
+export const LOCAL_EXPORT = REMOTE_ORIGIN === null;
+
+export const test = base.extend<{ network: NetworkHarness; localBackend: boolean }>({
+  // Opt-in (test.use({ localBackend: true })): the configured Supabase and API
+  // origins pass through instead of being stubbed. Refused unless both are
+  // loopback (a local stack), so it can never reach a hosted backend. Only for
+  // specs that sign in with real LOCAL seed credentials and never seed a
+  // synthetic session.
+  localBackend: [false, { option: true }],
+
   network: [
-    async ({ context }, use) => {
-      const harness = new NetworkHarness(REMOTE_ORIGIN ? [REMOTE_ORIGIN] : []);
+    async ({ context, baseURL, localBackend }, use) => {
+      // The served export must be built with the env this run resolved
+      // (./hosts): otherwise stubs and the session key would not line up.
+      if (!REMOTE_ORIGIN) await assertExportMatchesEnv(baseURL);
+      // Only the export's own origin passes through (plus the opted-in remote
+      // origin); other loopback ports are stubbed or blocked like any host.
+      const origins = [REMOTE_ORIGIN ?? (baseURL ? new URL(baseURL).origin : null)].filter((o): o is string => !!o);
+      const harness = new NetworkHarness(origins, { localBackend });
       await harness.install(context);
       await use(harness);
       // Catch requests fired just after the last assertion (e.g. on-mount fetches).

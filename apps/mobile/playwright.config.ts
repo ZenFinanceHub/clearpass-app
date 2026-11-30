@@ -4,19 +4,32 @@ import { defineConfig, devices } from '@playwright/test';
 // All Supabase / Railway traffic is answered by synthetic stubs and anything
 // else external is blocked — see e2e/README.md and e2e/support/.
 //
+// BASE_URL points the suite at a local export that is ALREADY being served
+// (e.g. a ui_v2 or flag-off local-config export, see e2e/README.md). It must
+// be a plain loopback origin (http://localhost:<port> or
+// http://127.0.0.1:<port>); anything else is refused, so it can never aim the
+// suite at a deployed site. No webServer is started in that case.
+//
 // E2E_REMOTE_BASE_URL is an explicit, local-only opt-in to load the pages
 // from a deployed origin instead (public pages only: no sign-in, and the
 // network harness still stubs/blocks every backend call). It is refused in CI.
 const PORT = Number(process.env.E2E_PORT ?? 8090);
-const LOCAL_URL = `http://127.0.0.1:${PORT}`;
 const REMOTE_URL = process.env.E2E_REMOTE_BASE_URL;
+const SERVED_URL = process.env.BASE_URL;
 
-if (process.env.BASE_URL) {
-  throw new Error('BASE_URL is no longer read. The suite runs against a local export; see e2e/README.md.');
+if (SERVED_URL !== undefined && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\]):\d{1,5}\/?$/.test(SERVED_URL)) {
+  throw new Error(
+    'BASE_URL must be a loopback origin such as http://localhost:8140 (an already-served local export). ' +
+      'To load a deployed origin, use E2E_REMOTE_BASE_URL (local runs only); see e2e/README.md.',
+  );
+}
+if (SERVED_URL !== undefined && REMOTE_URL) {
+  throw new Error('Set BASE_URL or E2E_REMOTE_BASE_URL, not both.');
 }
 if (REMOTE_URL && process.env.CI) {
   throw new Error('E2E_REMOTE_BASE_URL is not allowed in CI. The CI suite only runs against the local export.');
 }
+const LOCAL_URL = SERVED_URL ? SERVED_URL.replace(/\/$/, '') : `http://127.0.0.1:${PORT}`;
 
 export default defineConfig({
   testDir: './e2e',
@@ -36,7 +49,7 @@ export default defineConfig({
     serviceWorkers: 'block',
   },
 
-  webServer: REMOTE_URL
+  webServer: REMOTE_URL || SERVED_URL
     ? undefined
     : {
         // E2E_SKIP_EXPORT=1 reuses an existing dist-e2e/ (faster local reruns).

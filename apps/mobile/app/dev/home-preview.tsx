@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Platform, View, useWindowDimensions } from 'react-native';
 import { Redirect, Stack, useLocalSearchParams } from 'expo-router';
-import { calculateReadiness, type UserProgress } from '@clearpass/core';
+import { type UserProgress } from '@clearpass/core';
+import { learnerReadiness } from '@/src/readinessData';
 import { allQuestions } from '@clearpass/content';
 import { devScreensEnabled } from '@/src/uiFlags';
 import { DesignThemeProvider, useDesignTheme, type ColorScheme, type DesignThemeOverrides } from '@/src/design';
@@ -96,7 +97,7 @@ function PreviewBody({ fixtureName, platform, nameOverride }: { fixtureName: Fix
     displayName: nameOverride ?? fixture.displayName,
     progress: fixture.progress,
     // The real readiness function, consumed as-is.
-    readinessScore: progress ? calculateReadiness(progress).score : 0,
+    readinessScore: progress ? learnerReadiness(progress).value : 0,
     passProbability: null,
     dueReviewCount: fixture.dueReviewCount,
     freeMockAvailable: hasFreeMockLeft(progress),

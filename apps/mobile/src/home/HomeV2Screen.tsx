@@ -4,7 +4,8 @@ import { SIDE_NAV_BREAKPOINT } from '@/src/ui';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { awardXp, calculateReadiness, generateDailyChallenge, type UserProgress } from '@clearpass/core';
+import { awardXp, generateDailyChallenge, type UserProgress } from '@clearpass/core';
+import { learnerReadiness } from '@/src/readinessData';
 import { allQuestions } from '@clearpass/content';
 import {
   createFreshUserProgress,
@@ -14,12 +15,12 @@ import {
   syncPendingUsername,
 } from '@/src/storage';
 import { loadSRState, getDueQuestions } from '@/src/spacedRepetition';
-import { computeAndSavePassProbability } from '@/src/passProbability';
+import { computeAndSavePassProbability, syncPracticeStatsFromDevice } from '@/src/passProbability';
 import { ensureReminderDefaults, rescheduleStudyNudges, scheduleTestCountdownNotifications } from '@/src/notifications';
 import { supabase } from '@/src/supabase';
 import { hasFreeMockLeft } from '@/src/conversion';
 import { FREE_QUESTION_LIMIT } from '@/src/subscription';
-import { checkAndTriggerCelebrations, type CelebrationEvent } from '@/src/celebrations';
+import { claimCelebrations, type Celebration } from '@/src/celebrations';
 import { hasStreakMilestone, maybeRequestReview, type ReviewTrigger } from '@/src/reviewPrompt';
 import { checkStreakToast } from '@/src/streakToasts';
 import { CelebrationModal } from '@/src/components/CelebrationModal';
@@ -60,7 +61,7 @@ export function HomeV2Screen() {
   const [dateModal, setDateModal] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [pendingChallenges, setPendingChallenges] = useState(0);
-  const [celebQueue, setCelebQueue] = useState<CelebrationEvent[]>([]);
+  const [celebration, setCelebration] = useState<Celebration | null>(null);
   const [streakToastDays, setStreakToastDays] = useState<number | null>(null);
   const [nudges, setNudges] = useState<TutorNudge[]>([]);
   const [qotdLoaded, setQotdLoaded] = useState(false);
@@ -107,15 +108,22 @@ export function HomeV2Screen() {
   useEffect(() => { void loadInitial(); }, [loadInitial]);
 
   const refreshDerived = useCallback(async (withCelebrations: boolean) => {
-    const fresh = await loadUserProgress();
+    let fresh = await loadUserProgress();
     if (fresh) {
       setProgress(fresh);
       if (withCelebrations) {
         try {
-          const events = await checkAndTriggerCelebrations(fresh);
-          if (events.length > 0) {
-            if (hasStreakMilestone(events)) reviewTriggerRef.current = 'streak_milestone';
-            setCelebQueue(events);
+          // At most one (consolidated) celebration; the record is saved with
+          // the progress so it never replays on any device.
+          const claimed = await claimCelebrations(fresh);
+          if (claimed.changed) {
+            fresh = claimed.progress;
+            await saveUserProgress(fresh);
+            setProgress(fresh);
+          }
+          if (claimed.celebration) {
+            if (hasStreakMilestone(claimed.celebration.events)) reviewTriggerRef.current = 'streak_milestone';
+            setCelebration(claimed.celebration);
           }
         } catch {}
         try {
@@ -128,6 +136,7 @@ export function HomeV2Screen() {
       const [sr, due] = await Promise.all([loadSRState(), getDueQuestions(allQuestions.map((q) => q.id), 200)]);
       setDueCount(due.length);
       if (fresh) {
+        await syncPracticeStatsFromDevice(fresh, sr, allQuestions);
         setPassProbability((await computeAndSavePassProbability(fresh, sr, allQuestions)).probability);
         setNudges(await refreshNudges(fresh, sr, allQuestions));
       }
@@ -173,13 +182,10 @@ export function HomeV2Screen() {
   }
 
   function handleCelebDismiss() {
-    const rest = celebQueue.slice(1);
-    setCelebQueue(rest);
-    if (rest.length === 0) {
-      const trigger = reviewTriggerRef.current;
-      reviewTriggerRef.current = null;
-      if (trigger) void maybeRequestReview(trigger);
-    }
+    setCelebration(null);
+    const trigger = reviewTriggerRef.current;
+    reviewTriggerRef.current = null;
+    if (trigger) void maybeRequestReview(trigger);
   }
 
   const now = useMemo(() => new Date(), [progress]);
@@ -195,7 +201,7 @@ export function HomeV2Screen() {
     error: loadError,
     displayName: username,
     progress,
-    readinessScore: progress ? calculateReadiness(progress).score : 0,
+    readinessScore: progress ? learnerReadiness(progress).value : 0,
     passProbability,
     dueReviewCount: dueCount,
     freeMockAvailable: hasFreeMockLeft(progress),
@@ -263,7 +269,7 @@ export function HomeV2Screen() {
         onClose={() => setDateModal(false)}
         onSave={async (iso) => { await saveDate(iso); setDateModal(false); }}
       />
-      {celebQueue[0] && <CelebrationModal event={celebQueue[0]} onDismiss={handleCelebDismiss} reduceMotion={reduceMotion} />}
+      {celebration && <CelebrationModal event={celebration.events[0]} also={celebration.also} onDismiss={handleCelebDismiss} reduceMotion={reduceMotion} />}
       {streakToastDays !== null && <StreakToast days={streakToastDays} onHide={() => setStreakToastDays(null)} />}
     </View>
   );

@@ -345,7 +345,7 @@ function buildLifecycleEmail(key, ctx) {
           list([
             'Your pupil downloads ClearPass (free) on iPhone or Android.',
             `In the app they go to <b>Settings → Linked Instructors</b> and enter your instructor code${ctx.instructorCode ? `: <b style="font-size:17px;letter-spacing:1px;">${esc(ctx.instructorCode)}</b>` : ' (it’s on your dashboard)'}.`,
-            'Once they accept, you’ll see their progress, readiness score and mock test results on your dashboard.',
+            'Once they accept, you’ll see their progress, readiness estimate and mock test results on your dashboard.',
           ]),
           p('That means you know who’s ready to book their theory test, and you can spend lesson time on driving instead of theory.'),
           p('Any questions, just reply to this email.'),

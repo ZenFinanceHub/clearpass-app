@@ -1,6 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import { Linking, Platform, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
+import { paywallHref } from '@/src/paywallNav';
 import { getEntitlementState } from '@/src/subscription';
 import { restoreProPurchases } from '@/src/purchases';
 import { loadUserProgress, saveUserProgress } from '@/src/storage';
@@ -83,7 +84,7 @@ export function SubscriptionCardV2() {
         />
       )}
       {state !== null && v.manage.kind === 'upgrade' && (
-        <Button label={v.manage.label} variant="primary" onPress={() => router.push('/paywall')} testID="subscription-upgrade" />
+        <Button label={v.manage.label} variant="primary" onPress={() => router.push(paywallHref('general', '/(tabs)/settings') as never)} testID="subscription-upgrade" />
       )}
       {state !== null && v.manage.kind === 'info' && (
         <Text variant="bodySmall" color="secondary" testID="subscription-info">{v.manage.text}</Text>

@@ -4,12 +4,14 @@ import {
   Dimensions,
   Easing,
   Modal,
+  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
-import { CelebrationEvent, CELEBRATION_CONFIGS } from '@/src/celebrations';
+import { CelebrationEvent, CelebrationItem, CELEBRATION_CONFIGS } from '@/src/celebrations';
+import { useReduceMotion } from '@/src/design/ThemeProvider';
 import { Colors } from '@/src/constants/theme';
 import { Pip, PipMood } from './Pip';
 
@@ -112,17 +114,28 @@ function ConfettiPiece({ cfg }: { cfg: PieceConfig }) {
 
 export function CelebrationModal({
   event,
+  also = [],
   onDismiss,
-  reduceMotion = false,
+  reduceMotion: reduceMotionProp,
 }: {
+  /** The lead event: its Pip mood, emoji, title and subtitle. */
   event: CelebrationEvent;
+  /**
+   * Everything else reached at the same moment (other events, achievements
+   * unlocked by the same session), listed in this one modal instead of
+   * queueing one modal each.
+   */
+  also?: CelebrationItem[];
   onDismiss: () => void;
   /**
-   * ClearPass 2.0 Home passes useReduceMotion(): no confetti, no Pip bounce,
-   * the button shown at once. Omitted (false) everywhere else, as before.
+   * Reduced Motion: no confetti, no Pip bounce, the button shown at once.
+   * Omitted: useReduceMotion() (the OS setting, or with ui_v2 the in-app
+   * toggle once set).
    */
   reduceMotion?: boolean;
 }) {
+  const appReduceMotion = useReduceMotion();
+  const reduceMotion = reduceMotionProp ?? appReduceMotion;
   const config = CELEBRATION_CONFIGS[event];
 
   const onDismissRef = useRef(onDismiss);
@@ -185,12 +198,16 @@ export function CelebrationModal({
     <Modal visible transparent animationType="fade" onRequestClose={() => onDismissRef.current()}>
       <View style={styles.backdrop}>
         {/* Confetti layer */}
-        {!reduceMotion && pieces.map(p => (
-          <ConfettiPiece key={p.id} cfg={p} />
-        ))}
+        {!reduceMotion && (
+          <View testID="celebration-confetti" pointerEvents="none" style={StyleSheet.absoluteFill}>
+            {pieces.map(p => (
+              <ConfettiPiece key={p.id} cfg={p} />
+            ))}
+          </View>
+        )}
 
         {/* Card */}
-        <View style={styles.card}>
+        <View style={styles.card} testID="celebration-modal" accessibilityViewIsModal>
           <Animated.View style={{ transform: [{ scale: bounceAnim }] }}>
             <Pip size={88} mood={PIP_MOODS[event] ?? 'happy'} />
           </Animated.View>
@@ -198,6 +215,23 @@ export function CelebrationModal({
           <Text style={styles.eventEmoji}>{config.emoji}</Text>
           <Text style={styles.title}>{config.title}</Text>
           <Text style={styles.subtitle}>{config.subtitle}</Text>
+
+          {also.length > 0 && (
+            <ScrollView
+              testID="celebration-also"
+              style={styles.alsoScroll}
+              contentContainerStyle={styles.alsoList}
+              accessibilityLabel={`Also unlocked: ${also.map(i => i.title).join(', ')}`}
+            >
+              <Text style={styles.alsoHeading}>{'Also unlocked'}</Text>
+              {also.map(item => (
+                <View key={item.key} testID="celebration-also-item" style={styles.alsoRow}>
+                  <Text style={styles.alsoEmoji} importantForAccessibility="no">{item.emoji}</Text>
+                  <Text style={styles.alsoTitle}>{item.title}</Text>
+                </View>
+              ))}
+            </ScrollView>
+          )}
 
           {config.xpBonus > 0 && (
             <View style={styles.xpBadge}>
@@ -271,6 +305,42 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     lineHeight: 22,
     fontWeight: '500',
+  },
+
+  alsoScroll: {
+    width: '100%',
+    maxHeight: 200,
+    flexGrow: 0,
+  },
+  alsoList: {
+    gap: 6,
+    paddingVertical: 4,
+  },
+  alsoHeading: {
+    fontSize: 12,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+    color: '#4B5563',
+    textTransform: 'uppercase',
+    textAlign: 'center',
+  },
+  alsoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#F9FAFB',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  alsoEmoji: {
+    fontSize: 20,
+  },
+  alsoTitle: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#111827',
   },
 
   xpBadge: {

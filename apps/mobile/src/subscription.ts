@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 
-export const FREE_QUESTION_LIMIT = 10;
+// The number lives in the pure ./freeAllowance (unit-tested without Supabase).
+export { FREE_QUESTION_LIMIT } from './freeAllowance';
 
 /**
  * Read-only: the signed-in learner's entitlement fields as the webhooks

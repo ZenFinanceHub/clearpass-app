@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BackHandler,
   Image,
@@ -26,10 +26,10 @@ import {
   XP_REWARDS,
   applyCorrectAnswerToChallenge,
   awardXp,
-  calculateReadiness,
   checkAchievements,
   didChallengeJustComplete,
 } from '@clearpass/core';
+import { learnerReadiness } from '@/src/readinessData';
 import { allQuestions, questionsByTopic } from '@clearpass/content';
 import {
   createFreshUserProgress,
@@ -39,7 +39,7 @@ import {
 } from '@/src/storage';
 import { isPremium } from '@/src/subscription';
 import { useTheme } from '@/src/theme';
-import { checkAndTriggerCelebrations, CelebrationEvent } from '@/src/celebrations';
+import { claimCelebrations, type Celebration } from '@/src/celebrations';
 import { maybeRequestReview, ReviewTrigger } from '@/src/reviewPrompt';
 import * as Haptics from 'expo-haptics';
 import { CelebrationModal } from '@/src/components/CelebrationModal';
@@ -52,6 +52,12 @@ import { PaywallPrompt } from '@/src/components/PaywallPrompt';
 import { hasFreeMockLeft, testDateUrgencyLine } from '@/src/conversion';
 import { logFunnelEvent, logFunnelEventOnce } from '@/src/funnel';
 import { useTrialDays } from '@/src/purchaseGate';
+import { paywallHref } from '@/src/paywallNav';
+import { mockOutcomeCopy, weakestMockTopics } from '@/src/mockResultCopy';
+import { topicPracticeRoute } from '@/src/home/homeViewModel';
+import { withTapNonce } from '@/src/nav/routeMap';
+import { useDesignTheme } from '@/src/design';
+import { Button, Card, Icon, Text as V2Text } from '@/src/ui';
 
 const TOTAL_QUESTIONS = 50;
 const TIME_LIMIT_SECONDS = 57 * 60;
@@ -130,6 +136,7 @@ type ResultData = { correct: number; timeTaken: number; byTopic: ByTopic; xpEarn
 
 export default function MockScreen() {
   const theme = useTheme();
+  const styles = useMockStyles();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const route = useRoute();
@@ -143,8 +150,7 @@ export default function MockScreen() {
   const [resultData, setResultData] = useState<ResultData | null>(null);
   const [showGrid, setShowGrid] = useState(false);
   const [expandedRows, setExpandedRows] = useState<Set<number>>(new Set());
-  const [celebQueue, setCelebQueue] = useState<CelebrationEvent[]>([]);
-  const [activeCelebration, setActiveCelebration] = useState<CelebrationEvent | null>(null);
+  const [activeCelebration, setActiveCelebration] = useState<Celebration | null>(null);
   const reviewTriggerRef = useRef<ReviewTrigger | null>(null);
   const [isPaused, setIsPaused] = useState(false);
   const [mockMode, setMockMode] = useState<'standard' | 'quick'>('standard');
@@ -360,7 +366,7 @@ export default function MockScreen() {
     // The free mock is the Quick Mock only; Standard stays Pro.
     if (freeMockAvailable && mode === 'standard') {
       logFunnelEvent('paywall_prompt_tapped', { reason: 'mock_standard_locked' });
-      router.push('/paywall');
+      router.push(paywallHref('mock', '/(tabs)/mock') as never);
       return;
     }
     freeRunRef.current = freeMockAvailable;
@@ -457,7 +463,7 @@ export default function MockScreen() {
     const existing = await loadUserProgress();
     let progress = existing ?? createFreshUserProgress();
     progress = { ...progress, mockTestHistory: [...progress.mockTestHistory, mockResult], lastStudied: new Date().toISOString() };
-    progress.readinessScore = calculateReadiness(progress).score;
+    progress.readinessScore = learnerReadiness(progress).value; // D24: the shared readiness estimate
 
     let xpEarned = XP_REWARDS.MOCK_COMPLETED;
     if (passed) xpEarned += XP_REWARDS.MOCK_PASSED;
@@ -497,20 +503,22 @@ export default function MockScreen() {
       }
     }
 
-    const { newAchievements, updatedProgress } = checkAchievements(progress);
+    const { newAchievements, updatedProgress: achieved } = checkAchievements(progress);
+    // One celebration for everything this mock reached, recorded on the
+    // progress saved just below (see src/celebrationPlan.ts).
+    let updatedProgress = achieved;
+    let celebration: Celebration | null = null;
+    try {
+      const claimed = await claimCelebrations(achieved, { before: existing ?? createFreshUserProgress(), achievements: newAchievements });
+      updatedProgress = claimed.progress;
+      celebration = claimed.celebration;
+    } catch {}
     await saveUserProgress(updatedProgress);
 
     // Review prompt: passed mocks only (Standard 43/50, Quick 22/25 via the
     // same `passed` above). Held until any celebration modal is dismissed.
-    let celebrating = false;
-    try {
-      const celebEvents = await checkAndTriggerCelebrations(updatedProgress);
-      if (celebEvents.length > 0) {
-        celebrating = true;
-        setActiveCelebration(celebEvents[0]);
-        setCelebQueue(celebEvents.slice(1));
-      }
-    } catch {}
+    const celebrating = celebration !== null;
+    if (celebration) setActiveCelebration(celebration);
     if (passed) {
       if (celebrating) reviewTriggerRef.current = 'mock_passed';
       else void maybeRequestReview('mock_passed');
@@ -544,16 +552,10 @@ export default function MockScreen() {
   }
 
   function handleCelebDismiss() {
-    const [next, ...rest] = celebQueue;
-    if (next) {
-      setActiveCelebration(next);
-      setCelebQueue(rest);
-    } else {
-      setActiveCelebration(null);
-      const trigger = reviewTriggerRef.current;
-      reviewTriggerRef.current = null;
-      if (trigger) void maybeRequestReview(trigger);
-    }
+    setActiveCelebration(null);
+    const trigger = reviewTriggerRef.current;
+    reviewTriggerRef.current = null;
+    if (trigger) void maybeRequestReview(trigger);
   }
 
   if (phase === 'start') return (
@@ -565,7 +567,15 @@ export default function MockScreen() {
         </View>
       ) : locked ? (
         <View style={[styles.lockedWrap, { backgroundColor: theme.backgroundColor }]}>
-          <PaywallPrompt reason="mock" urgencyLine={urgencyLine} onUpgrade={() => router.push('/paywall')} />
+          <PaywallPrompt
+            reason="mock"
+            urgencyLine={urgencyLine}
+            onUpgrade={() => router.push(paywallHref('mock', '/(tabs)/mock') as never)}
+            // ui_v2: a way out that isn't the purchase (free practice is still open).
+            onDismiss={uiV2 ? () => router.push('/(tabs)/practice' as never) : undefined}
+            dismissLabel="Practise for free instead"
+            testID="mock-locked"
+          />
         </View>
       ) : (
         <StartView
@@ -585,9 +595,10 @@ export default function MockScreen() {
           urgencyLine={urgencyLine}
           onReview={() => { setExpandedRows(new Set()); setPhase('review'); }}
           onDone={() => { resetToStartScreen(); router.replace('/(tabs)/home'); }}
+          onRetest={resetToStartScreen}
         />
         {activeCelebration && (
-          <CelebrationModal event={activeCelebration} onDismiss={handleCelebDismiss} />
+          <CelebrationModal event={activeCelebration.events[0]} also={activeCelebration.also} onDismiss={handleCelebDismiss} />
         )}
       </>
     );
@@ -656,7 +667,7 @@ export default function MockScreen() {
             accessibilityLabel={isFlagged ? 'Unflag question' : 'Flag question'}
             hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
           >
-            <Text style={[styles.flagIcon, isFlagged && styles.flagIconActive]}>{'[!]'}</Text>
+            <Icon name={isFlagged ? 'flag' : 'flag-outline'} size={20} color={StyleSheet.flatten([styles.flagIcon, isFlagged && styles.flagIconActive]).color as string} />
           </TouchableOpacity>
         </View>
       </View>
@@ -805,6 +816,7 @@ export default function MockScreen() {
 // ── START VIEW ──
 function StartView({ onStart, freeMockAvailable }: { onStart: (mode: 'standard' | 'quick') => void; freeMockAvailable: boolean }) {
   const theme = useTheme();
+  const styles = useMockStyles();
   return (
     <ScrollView style={[styles.scroll, { backgroundColor: theme.backgroundColor }]} contentContainerStyle={styles.content}>
       <Text style={[styles.screenTitle, { fontSize: theme.fontSize(28), fontFamily: theme.fontFamily, color: theme.textColor }]}>
@@ -857,13 +869,17 @@ function ResultsView({
   urgencyLine,
   onReview,
   onDone,
+  onRetest,
 }: {
   data: ResultData;
   urgencyLine: string | null;
   onReview: () => void;
   onDone: () => void;
+  /** Back to the mock start screen for another attempt. */
+  onRetest?: () => void;
 }) {
   const theme = useTheme();
+  const styles = useMockStyles();
   const trialDays = useTrialDays();
   const [showShareCard, setShowShareCard] = useState(false);
   const { correct, timeTaken, byTopic, xpEarned, newAchievements, passed, streakDays, total, passMark, pauseCount, pausedSeconds } = data;
@@ -884,9 +900,15 @@ function ResultsView({
         </View>
       )}
 
+      {uiV2 ? (
+        <>
+          <MockOutcomeV2 data={data} />
+          {!passed && <MockFailNextSteps data={data} onRetest={onRetest} onReview={onReview} />}
+        </>
+      ) : (
       <View style={[styles.resultBadge, passed ? styles.resultBadgePass : styles.resultBadgeFail]}>
         <Pip size={80} mood={passed ? 'celebrate' : 'sympathetic'} />
-        <Text style={[styles.verdictText, { color: passed ? Colors.indigo : '#EF4444' }]}>
+        <Text style={[styles.verdictText, { color: theme.isDark || theme.highContrast ? (passed ? theme.colors.text.link : theme.colors.status.error) : passed ? Colors.indigo : '#EF4444' }]}>
           {passed ? 'PASS' : 'FAIL'}
         </Text>
         <Text style={styles.scoreText}>{correct}{' / '}{total}</Text>
@@ -903,6 +925,7 @@ function ResultsView({
           </View>
         )}
       </View>
+      )}
 
       {data.freeRun && (
         <View style={styles.upsellCard}>
@@ -919,7 +942,7 @@ function ResultsView({
           {urgencyLine ? <Text style={styles.upsellUrgency}>{urgencyLine}</Text> : null}
           <TouchableOpacity
             style={styles.upsellBtn}
-            onPress={() => { logFunnelEvent('paywall_prompt_tapped', { reason: 'mock_result', passed: data.passed }); router.push('/paywall'); }}
+            onPress={() => { logFunnelEvent('paywall_prompt_tapped', { reason: 'mock_result', passed: data.passed }); router.push(paywallHref('mock', '/(tabs)/mock') as never); }}
             activeOpacity={0.85}
           >
             <Text style={styles.upsellBtnText}>{trialDays ? `Try Pro free for ${trialDays} days` : 'See Pro plans'}</Text>
@@ -971,6 +994,100 @@ function ResultsView({
   );
 }
 
+// ── RESULT: ClearPass 2.0 pass / fail (UX-R item 9) ──
+
+/** Score against the pass mark, with a clearly different pass and fail state. Never says "FAIL". */
+function MockOutcomeV2({ data }: { data: ResultData }) {
+  const { colors } = useDesignTheme();
+  const copy = mockOutcomeCopy({ correct: data.correct, total: data.total, passMark: data.passMark });
+  const tone = copy.passed ? colors.status.success : colors.status.warning;
+  const pct = data.total > 0 ? Math.min(100, Math.round((data.correct / data.total) * 100)) : 0;
+  const markPct = data.total > 0 ? Math.round((data.passMark / data.total) * 100) : 0;
+  return (
+    <Card
+      elevation="raised"
+      padding={20}
+      style={{ alignItems: 'center', gap: 8, marginBottom: 16, borderColor: tone, borderWidth: 2 }}
+      testID="mock-result"
+    >
+      <View testID={copy.passed ? 'mock-outcome-pass' : 'mock-outcome-fail'} style={{ alignItems: 'center', gap: 6, width: '100%' }}>
+        <Pip size={80} mood={copy.passed ? 'celebrate' : 'teaching'} />
+        <View
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: copy.passed ? colors.status.successBg : colors.status.warningBg, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 4 }}
+        >
+          <Icon name={copy.passed ? 'checkmark-circle' : 'trending-up'} size={18} color={tone} />
+          <V2Text variant="bodyStrong" weight={700} style={{ color: tone }}>{copy.verdict}</V2Text>
+        </View>
+        <V2Text variant="display" weight={700} align="center">{`${data.correct} / ${data.total}`}</V2Text>
+        <V2Text variant="body" color="secondary" align="center">{copy.scoreLine}</V2Text>
+        {/* Score bar with the pass mark marked on it */}
+        <View
+          accessible
+          accessibilityLabel={`${copy.scoreLine}. ${copy.gapLine}.`}
+          style={{ width: '100%', maxWidth: 360, height: 12, borderRadius: 6, backgroundColor: colors.chart.track, marginVertical: 6 }}
+        >
+          <View style={{ width: `${pct}%` as `${number}%`, height: 12, borderRadius: 6, backgroundColor: tone }} />
+          <View style={{ position: 'absolute', left: `${markPct}%` as `${number}%`, top: -4, width: 3, height: 20, borderRadius: 1, backgroundColor: colors.text.primary }} />
+        </View>
+        <V2Text variant="bodyStrong" weight={700} align="center" style={{ color: tone }}>{copy.gapLine}</V2Text>
+        <V2Text variant="body" align="center">{copy.pipLine}</V2Text>
+        <V2Text variant="bodySmall" color="secondary" align="center">{`Completed in ${formatTime(data.timeTaken)}`}</V2Text>
+        {data.pauseCount !== undefined && data.pauseCount > 0 && (
+          <V2Text variant="bodySmall" color="secondary" align="center">{`Paused ${data.pauseCount} times · ${formatTime(data.pausedSeconds ?? 0)}`}</V2Text>
+        )}
+        {data.xpEarned > 0 && (
+          <V2Text variant="bodySmall" weight={700} color="brand" align="center">{`+${data.xpEarned} XP earned`}</V2Text>
+        )}
+      </View>
+    </Card>
+  );
+}
+
+/** After a fail: revise the weakest topics (existing topic launcher), review answers, retest. */
+function MockFailNextSteps({ data, onRetest, onReview }: { data: ResultData; onRetest?: () => void; onReview: () => void }) {
+  const weakest = weakestMockTopics(data.byTopic as Record<string, TopicTally>, 3);
+  // A free learner has just used their one free mock: the retest is Pro, and says so before the tap.
+  const retestLocked = !!data.freeRun;
+  return (
+    <Card padding={16} style={{ gap: 10, marginBottom: 20 }} testID="mock-fail-next-steps">
+      <V2Text variant="heading" weight={700}>{'What to do next'}</V2Text>
+      {weakest.length > 0 && (
+        <>
+          <V2Text variant="bodySmall" color="secondary">{'1. Revise your weakest topics from this mock'}</V2Text>
+          {weakest.map((t) => (
+            <Button
+              key={t.key}
+              label={`Practise ${TOPIC_LABELS[t.key as TopicCategory] ?? t.key} (${t.correct}/${t.total})`}
+              variant="outline"
+              icon="school-outline"
+              iconPosition="left"
+              fullWidth
+              numberOfLines={2}
+              onPress={() => router.push(withTapNonce(topicPracticeRoute(t.key), Date.now()) as never)}
+              testID={`mock-revise-${t.key}`}
+            />
+          ))}
+        </>
+      )}
+      <V2Text variant="bodySmall" color="secondary">{`${weakest.length > 0 ? '2' : '1'}. See why each answer was right or wrong`}</V2Text>
+      <Button label="Review answers" variant="ghost" icon="list-outline" iconPosition="left" fullWidth onPress={onReview} testID="mock-review" />
+      <V2Text variant="bodySmall" color="secondary">{`${weakest.length > 0 ? '3' : '2'}. Then try again`}</V2Text>
+      <Button
+        label={retestLocked ? 'Take another mock (Pro)' : 'Take another mock'}
+        icon={retestLocked ? 'lock-closed' : 'refresh'}
+        iconPosition="left"
+        fullWidth
+        accessibilityLabel={retestLocked ? 'Take another mock. Pro feature: your free mock is used' : 'Take another mock'}
+        onPress={() => {
+          if (retestLocked) router.push(paywallHref('mock', '/(tabs)/mock') as never);
+          else onRetest?.();
+        }}
+        testID="mock-retest"
+      />
+    </Card>
+  );
+}
+
 // ── REVIEW VIEW ──
 function ReviewView({
   questions,
@@ -990,6 +1107,7 @@ function ReviewView({
   onLeaveForTutor: () => void;
 }) {
   const theme = useTheme();
+  const styles = useMockStyles();
   const [filter, setFilter] = useState<ReviewFilter>('all');
 
   const filteredIndices = questions.map((_, idx) => idx).filter((idx) => {
@@ -1046,10 +1164,13 @@ function ReviewView({
                   {q.questionText.length > 40 ? q.questionText.slice(0, 40) + '...' : q.questionText}
                 </Text>
                 <View style={styles.reviewIcons}>
-                  {isFlg && <Text style={styles.reviewFlagIcon}>{'[!]'}</Text>}
-                  <Text style={isCorrect ? styles.correctIcon : styles.wrongIcon}>
-                    {isCorrect ? '[V]' : '[X]'}
-                  </Text>
+                  {isFlg && <Icon name="flag" size={16} color={StyleSheet.flatten(styles.reviewFlagIcon).color as string} accessibilityLabel="Flagged" />}
+                  <Icon
+                    name={isCorrect ? 'checkmark-circle' : 'close-circle'}
+                    size={18}
+                    color={StyleSheet.flatten(isCorrect ? styles.correctIcon : styles.wrongIcon).color as string}
+                    accessibilityLabel={isCorrect ? 'Correct' : 'Incorrect'}
+                  />
                 </View>
               </TouchableOpacity>
 
@@ -1133,13 +1254,30 @@ function ReviewView({
 }
 
 // ── STYLES ──
-const styles = StyleSheet.create({
-  upsellCard: { backgroundColor: '#EEF2FF', borderRadius: 16, padding: 20, marginBottom: 20, gap: 10, borderWidth: 1, borderColor: Colors.indigo },
-  upsellTitle: { fontSize: 18, fontWeight: '800', color: '#111827' },
-  upsellBody: { fontSize: 14, color: '#374151', lineHeight: 20 },
-  upsellUrgency: { fontSize: 14, color: Colors.indigo, fontWeight: '700', lineHeight: 20 },
-  upsellBtn: { backgroundColor: Colors.indigo, borderRadius: 12, paddingVertical: 14, alignItems: 'center', marginTop: 4 },
-  upsellBtnText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
+/**
+ * UX-R items 3 and 6: the stylesheet is built from the theme. Light mode keeps
+ * the existing colours except the pairs that failed WCAG AA; Dark Mode and
+ * High Contrast take ClearPass 2.0 tokens (the old white cards left Dark
+ * Mode's white review text invisible).
+ */
+function mockPalette(theme: ReturnType<typeof useTheme>) {
+  return { C: theme.colors, card: theme.cardColor, plain: !theme.isDark && !theme.highContrast };
+}
+type MockPalette = ReturnType<typeof mockPalette>;
+
+function useMockStyles() {
+  const theme = useTheme();
+  return useMemo(() => makeStyles(mockPalette(theme)), [theme]);
+}
+
+function makeStyles(m: MockPalette) {
+  return StyleSheet.create({
+  upsellCard: { backgroundColor: (m.plain ? '#EEF2FF' : m.C.bg.brandSubtle), borderRadius: 16, padding: 20, marginBottom: 20, gap: 10, borderWidth: 1, borderColor: (m.plain ? Colors.indigo : m.C.brand.primary) },
+  upsellTitle: { fontSize: 18, fontWeight: '800', color: (m.plain ? '#111827' : m.C.text.primary) },
+  upsellBody: { fontSize: 14, color: (m.plain ? '#374151' : m.C.text.primary), lineHeight: 20 },
+  upsellUrgency: { fontSize: 14, color: (m.plain ? Colors.indigo : m.C.text.link), fontWeight: '700', lineHeight: 20 },
+  upsellBtn: { backgroundColor: (m.plain ? Colors.indigo : m.C.brand.primary), borderRadius: 12, paddingVertical: 14, alignItems: 'center', marginTop: 4 },
+  upsellBtnText: { color: (m.plain ? '#FFFFFF' : m.C.text.onPrimary), fontSize: 16, fontWeight: '700' },
   flex: { flex: 1 },
   scroll: { flex: 1 },
   content: { padding: 16, paddingBottom: 48, gap: 12 },
@@ -1151,9 +1289,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 16,
     paddingVertical: 12,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: (m.plain ? '#FFFFFF' : m.card),
     borderBottomWidth: 0.5,
-    borderBottomColor: '#E5E7EB',
+    borderBottomColor: (m.plain ? '#E5E7EB' : m.C.border.default),
   },
   // Fixed-width left/right zones (equal width) so the timer in between is
   // always exactly centred, regardless of qCounter's text length — the
@@ -1166,19 +1304,19 @@ const styles = StyleSheet.create({
   // reported as not visible — low contrast against the white bar, not an
   // actual layout collapse (verified in an isolated harness: the button
   // was always present at its intended size, just hard to see).
-  exitBtn: { width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F3F4F6', borderWidth: 1, borderColor: '#D1D5DB' },
-  exitBtnText: { fontSize: 13, fontWeight: '800', color: '#374151' },
+  exitBtn: { width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: (m.plain ? '#F3F4F6' : m.C.bg.subtle), borderWidth: 1, borderColor: (m.plain ? '#D1D5DB' : m.C.border.strong) },
+  exitBtnText: { fontSize: 13, fontWeight: '800', color: (m.plain ? '#374151' : m.C.text.primary) },
   qCounter: { fontSize: 14, fontWeight: '600' },
   timerGroup: { flex: 1, alignItems: 'center' },
-  timerText: { fontSize: 22, fontWeight: '800', color: '#111827', fontVariant: ['tabular-nums'], textAlign: 'center' },
-  pauseHint: { fontSize: 9, color: '#9CA3AF', marginTop: 1, textAlign: 'center' },
-  timerWarn: { color: '#EF4444' },
+  timerText: { fontSize: 22, fontWeight: '800', color: (m.plain ? '#111827' : m.C.text.primary), fontVariant: ['tabular-nums'], textAlign: 'center' },
+  pauseHint: { fontSize: 9, color: (m.plain ? '#6B7280' : m.C.text.secondary), marginTop: 1, textAlign: 'center' },
+  timerWarn: { color: m.C.status.error },
   rightZone: { width: 96, alignItems: 'flex-end' },
   // Visual tap area is icon-sized (32x32); hitSlop below brings the actual
   // hit target to ~56pt without widening the visible button.
   flagBtn: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
-  flagIcon: { fontSize: 18, fontWeight: '800', color: '#9CA3AF' },
-  flagIconActive: { color: '#B45309' },
+  flagIcon: { fontSize: 18, fontWeight: '800', color: (m.plain ? '#6B7280' : m.C.text.secondary) },
+  flagIconActive: { color: (m.plain ? '#B45309' : m.C.status.warning) },
 
   // Pause overlay
   pauseOverlay: {
@@ -1189,29 +1327,29 @@ const styles = StyleSheet.create({
     zIndex: 100,
   },
   pauseCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: (m.plain ? '#FFFFFF' : m.card),
     borderRadius: 24,
     padding: 28,
     width: '82%',
     alignItems: 'center',
     gap: 12,
   },
-  pauseTitle: { fontSize: 22, fontWeight: '900', color: '#111827' },
-  pauseNote: { fontSize: 12, color: '#6B7280', textAlign: 'center', lineHeight: 18 },
-  resumeBtn: { backgroundColor: Colors.indigo, borderRadius: 14, paddingVertical: 15, width: '100%', alignItems: 'center', marginTop: 4 },
-  resumeBtnText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
-  abandonBtn: { borderRadius: 14, paddingVertical: 12, width: '100%', alignItems: 'center', borderWidth: 1, borderColor: '#E5E7EB' },
-  abandonBtnText: { color: '#6B7280', fontSize: 14, fontWeight: '600' },
+  pauseTitle: { fontSize: 22, fontWeight: '900', color: (m.plain ? '#111827' : m.C.text.primary) },
+  pauseNote: { fontSize: 12, color: (m.plain ? '#6B7280' : m.C.text.secondary), textAlign: 'center', lineHeight: 18 },
+  resumeBtn: { backgroundColor: (m.plain ? Colors.indigo : m.C.brand.primary), borderRadius: 14, paddingVertical: 15, width: '100%', alignItems: 'center', marginTop: 4 },
+  resumeBtnText: { color: (m.plain ? '#FFFFFF' : m.C.text.onPrimary), fontSize: 16, fontWeight: '700' },
+  abandonBtn: { borderRadius: 14, paddingVertical: 12, width: '100%', alignItems: 'center', borderWidth: 1, borderColor: (m.plain ? '#E5E7EB' : m.C.border.default) },
+  abandonBtnText: { color: (m.plain ? '#6B7280' : m.C.text.secondary), fontSize: 14, fontWeight: '600' },
 
   // Question card
   questionCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: (m.plain ? '#FFFFFF' : m.card),
     borderRadius: 16,
     padding: 20,
     borderWidth: 0.5,
-    borderColor: '#E5E7EB',
+    borderColor: (m.plain ? '#E5E7EB' : m.C.border.default),
     borderLeftWidth: 3,
-    borderLeftColor: Colors.indigo,
+    borderLeftColor: (m.plain ? Colors.indigo : m.C.brand.primary),
     gap: 10,
   },
   flaggedPill: {
@@ -1223,134 +1361,135 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#F59E0B',
   },
-  flaggedPillText: { fontSize: 10, fontWeight: '800', color: '#B45309', letterSpacing: 1 },
+  flaggedPillText: { fontSize: 10, fontWeight: '800', color: (m.plain ? '#B45309' : m.C.status.warning), letterSpacing: 1 },
   questionImage: { width: '100%', height: 160, borderRadius: 8, marginBottom: 12 },
   questionText: { fontSize: 17, fontWeight: '600', lineHeight: 26 },
 
   // Nav row
   navRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  navBtn: { backgroundColor: '#FFFFFF', borderRadius: 10, paddingHorizontal: 16, paddingVertical: 10, borderWidth: 1, borderColor: '#E5E7EB' },
-  navBtnDisabled: { borderColor: '#F3F4F6', backgroundColor: '#F3F4F6' },
-  navBtnText: { fontSize: 14, fontWeight: '700', color: Colors.indigo },
-  navBtnTextDisabled: { color: '#9CA3AF' },
+  navBtn: { backgroundColor: (m.plain ? '#FFFFFF' : m.card), borderRadius: 10, paddingHorizontal: 16, paddingVertical: 10, borderWidth: 1, borderColor: (m.plain ? '#E5E7EB' : m.C.border.default) },
+  navBtnDisabled: { borderColor: (m.plain ? '#F3F4F6' : m.C.border.default), backgroundColor: (m.plain ? '#F3F4F6' : m.C.bg.subtle) },
+  navBtnText: { fontSize: 14, fontWeight: '700', color: (m.plain ? Colors.indigo : m.C.text.link) },
+  navBtnTextDisabled: { color: (m.plain ? '#6B7280' : m.C.text.secondary) },
   overviewBtn: { alignItems: 'center', paddingVertical: 4 },
-  overviewCount: { fontSize: 15, fontWeight: '700', color: '#111827' },
-  overviewHint: { fontSize: 10, color: '#6B7280', marginTop: 1 },
+  overviewCount: { fontSize: 15, fontWeight: '700', color: (m.plain ? '#111827' : m.C.text.primary) },
+  overviewHint: { fontSize: 10, color: (m.plain ? '#6B7280' : m.C.text.secondary), marginTop: 1 },
 
   // Submit
-  submitBtn: { backgroundColor: Colors.indigo, borderRadius: 14, paddingVertical: 16, alignItems: 'center', marginTop: 4 },
-  submitBtnText: { color: '#FFFFFF', fontSize: 17, fontWeight: '700' },
+  submitBtn: { backgroundColor: (m.plain ? Colors.indigo : m.C.brand.primary), borderRadius: 14, paddingVertical: 16, alignItems: 'center', marginTop: 4 },
+  submitBtnText: { color: (m.plain ? '#FFFFFF' : m.C.text.onPrimary), fontSize: 17, fontWeight: '700' },
 
   // Grid modal
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
-  modalBox: { backgroundColor: '#FFFFFF', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, maxHeight: '75%' },
+  modalBox: { backgroundColor: (m.plain ? '#FFFFFF' : m.card), borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, maxHeight: '75%' },
   modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
-  modalTitle: { fontSize: 17, fontWeight: '800', color: '#111827' },
-  modalClose: { fontSize: 15, fontWeight: '600', color: Colors.indigo },
+  modalTitle: { fontSize: 17, fontWeight: '800', color: (m.plain ? '#111827' : m.C.text.primary) },
+  modalClose: { fontSize: 15, fontWeight: '600', color: (m.plain ? Colors.indigo : m.C.text.link) },
   legendRow: { flexDirection: 'row', gap: 16, marginBottom: 16 },
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   legendDot: { width: 12, height: 12, borderRadius: 3 },
-  legendLabel: { fontSize: 11, color: '#6B7280' },
+  legendLabel: { fontSize: 11, color: (m.plain ? '#6B7280' : m.C.text.secondary) },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  gridCell: { width: 36, height: 36, borderRadius: 8, borderWidth: 1, borderColor: '#E5E7EB', backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
-  gridCellAnswered: { backgroundColor: '#D1D5DB', borderColor: '#D1D5DB' },
+  gridCell: { width: 36, height: 36, borderRadius: 8, borderWidth: 1, borderColor: (m.plain ? '#E5E7EB' : m.C.border.default), backgroundColor: (m.plain ? '#FFFFFF' : m.card), alignItems: 'center', justifyContent: 'center' },
+  gridCellAnswered: { backgroundColor: (m.plain ? '#D1D5DB' : m.C.border.default), borderColor: (m.plain ? '#D1D5DB' : m.C.border.strong) },
   gridCellFlagged: { backgroundColor: '#F59E0B', borderColor: '#F59E0B' },
-  gridCellCurrent: { backgroundColor: Colors.indigo, borderColor: Colors.indigo },
-  gridCellText: { fontSize: 11, fontWeight: '700', color: '#6B7280' },
-  gridCellTextBright: { color: '#FFFFFF' },
+  gridCellCurrent: { backgroundColor: (m.plain ? Colors.indigo : m.C.brand.primary), borderColor: (m.plain ? Colors.indigo : m.C.brand.primary) },
+  gridCellText: { fontSize: 11, fontWeight: '700', color: (m.plain ? '#6B7280' : m.C.text.secondary) },
+  gridCellTextBright: { color: (m.plain ? '#FFFFFF' : m.C.text.onPrimary) },
 
   // Start view
   screenTitle: { fontSize: 28, fontWeight: '900' },
   screenSub: { fontSize: 14, marginTop: -4 },
   infoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  infoCard: { flex: 1, minWidth: '45%', backgroundColor: '#FFFFFF', borderRadius: 14, padding: 16, alignItems: 'center', gap: 8, borderWidth: 0.5, borderColor: '#E5E7EB' },
+  infoCard: { flex: 1, minWidth: '45%', backgroundColor: (m.plain ? '#FFFFFF' : m.card), borderRadius: 14, padding: 16, alignItems: 'center', gap: 8, borderWidth: 0.5, borderColor: (m.plain ? '#E5E7EB' : m.C.border.default) },
   infoEmoji: { fontSize: 28 },
   infoCardText: { fontSize: 13, fontWeight: '600', textAlign: 'center' },
   // Mode selection cards
-  modeCard: { borderRadius: 16, padding: 20, borderWidth: 2, borderColor: Colors.indigo, gap: 14 },
+  modeCard: { borderRadius: 16, padding: 20, borderWidth: 2, borderColor: (m.plain ? Colors.indigo : m.C.brand.primary), gap: 14 },
   modeCardQuick: { borderColor: Colors.orange },
   modeCardHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  modeCardTitle: { fontSize: 19, fontWeight: '700', color: Colors.textPrimary },
-  modeCardBadge: { backgroundColor: Colors.indigoBg, borderRadius: 20, paddingHorizontal: 10, paddingVertical: 3 },
-  modeCardBadgeQuick: { backgroundColor: Colors.orangeBg },
-  modeCardBadgeText: { fontSize: 12, fontWeight: '600', color: Colors.indigo },
+  modeCardTitle: { fontSize: 19, fontWeight: '700', color: (m.plain ? Colors.textPrimary : m.C.text.primary) },
+  modeCardBadge: { backgroundColor: (m.plain ? Colors.indigoBg : m.C.bg.brandSubtle), borderRadius: 20, paddingHorizontal: 10, paddingVertical: 3 },
+  modeCardBadgeQuick: { backgroundColor: (m.plain ? Colors.orangeBg : m.C.status.warningBg) },
+  modeCardBadgeText: { fontSize: 12, fontWeight: '600', color: (m.plain ? Colors.indigo : m.C.text.link) },
   modeCardStats: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
   modeStat: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   modeStatEmoji: { fontSize: 16 },
   modeStatText: { fontSize: 13, fontWeight: '500' },
-  modeCardBtn: { backgroundColor: Colors.indigo, borderRadius: 12, paddingVertical: 13, alignItems: 'center' },
-  modeCardBtnQuick: { backgroundColor: Colors.orange },
-  modeCardBtnText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
-  primaryBtn: { backgroundColor: Colors.indigo, borderRadius: 14, paddingVertical: 16, alignItems: 'center' },
-  primaryBtnText: { color: '#FFFFFF', fontSize: 17, fontWeight: '700' },
-  warningBox: { backgroundColor: '#FFFBEB', borderRadius: 10, padding: 14, borderWidth: 1, borderColor: '#F59E0B' },
-  warningText: { fontSize: 13, color: '#D97706', textAlign: 'center', fontWeight: '500' },
+  modeCardBtn: { backgroundColor: (m.plain ? Colors.indigo : m.C.brand.primary), borderRadius: 12, paddingVertical: 13, alignItems: 'center' },
+  modeCardBtnQuick: { backgroundColor: (m.plain ? '#C2410C' : m.C.status.warning) },
+  modeCardBtnText: { color: (m.plain ? '#FFFFFF' : m.C.text.onPrimary), fontSize: 16, fontWeight: '700' },
+  primaryBtn: { backgroundColor: (m.plain ? Colors.indigo : m.C.brand.primary), borderRadius: 14, paddingVertical: 16, alignItems: 'center' },
+  primaryBtnText: { color: (m.plain ? '#FFFFFF' : m.C.text.onPrimary), fontSize: 17, fontWeight: '700' },
+  warningBox: { backgroundColor: (m.plain ? '#FFFBEB' : m.C.status.warningBg), borderRadius: 10, padding: 14, borderWidth: 1, borderColor: '#F59E0B' },
+  warningText: { fontSize: 13, color: m.C.status.warning, textAlign: 'center', fontWeight: '500' },
 
   // Results view
-  achievementBanner: { backgroundColor: Colors.indigoBg, borderRadius: 14, padding: 14, borderWidth: 1, borderColor: Colors.indigo, borderLeftWidth: 4, borderLeftColor: Colors.indigo },
-  achievementTitle: { fontSize: 11, fontWeight: '800', color: Colors.indigo, letterSpacing: 1, marginBottom: 6 },
-  achievementItem: { fontSize: 14, fontWeight: '700', color: '#111827', marginBottom: 2 },
-  resultBadge: { borderRadius: 20, borderWidth: 1.5, paddingVertical: 32, alignItems: 'center', gap: 6, backgroundColor: '#FFFFFF' },
-  resultBadgePass: { borderColor: Colors.emerald },
-  resultBadgeFail: { borderColor: '#EF4444' },
+  achievementBanner: { backgroundColor: (m.plain ? Colors.indigoBg : m.C.bg.brandSubtle), borderRadius: 14, padding: 14, borderWidth: 1, borderColor: (m.plain ? Colors.indigo : m.C.brand.primary), borderLeftWidth: 4, borderLeftColor: (m.plain ? Colors.indigo : m.C.brand.primary) },
+  achievementTitle: { fontSize: 11, fontWeight: '800', color: (m.plain ? Colors.indigo : m.C.text.link), letterSpacing: 1, marginBottom: 6 },
+  achievementItem: { fontSize: 14, fontWeight: '700', color: (m.plain ? '#111827' : m.C.text.primary), marginBottom: 2 },
+  resultBadge: { borderRadius: 20, borderWidth: 1.5, paddingVertical: 32, alignItems: 'center', gap: 6, backgroundColor: (m.plain ? '#FFFFFF' : m.card) },
+  resultBadgePass: { borderColor: (m.plain ? Colors.emerald : m.C.status.success) },
+  resultBadgeFail: { borderColor: (m.plain ? '#EF4444' : m.C.status.error) },
   verdictText: { fontSize: 40, fontWeight: '900', letterSpacing: 6 },
-  scoreText: { fontSize: 52, fontWeight: '800', color: '#111827', lineHeight: 60 },
-  passMarkText: { fontSize: 13, color: '#6B7280' },
-  timeTakenText: { fontSize: 13, color: '#6B7280' },
-  xpBadge: { backgroundColor: Colors.indigoBg, borderRadius: 20, paddingHorizontal: 16, paddingVertical: 6, borderWidth: 1, borderColor: Colors.indigo, marginTop: 4 },
-  xpBadgeText: { fontSize: 15, fontWeight: '700', color: Colors.indigo },
-  sectionLabel: { fontSize: 11, fontWeight: '800', color: '#6B7280', letterSpacing: 1, textTransform: 'uppercase' },
+  scoreText: { fontSize: 52, fontWeight: '800', color: (m.plain ? '#111827' : m.C.text.primary), lineHeight: 60 },
+  passMarkText: { fontSize: 13, color: (m.plain ? '#6B7280' : m.C.text.secondary) },
+  timeTakenText: { fontSize: 13, color: (m.plain ? '#6B7280' : m.C.text.secondary) },
+  xpBadge: { backgroundColor: (m.plain ? Colors.indigoBg : m.C.bg.brandSubtle), borderRadius: 20, paddingHorizontal: 16, paddingVertical: 6, borderWidth: 1, borderColor: (m.plain ? Colors.indigo : m.C.brand.primary), marginTop: 4 },
+  xpBadgeText: { fontSize: 15, fontWeight: '700', color: (m.plain ? Colors.indigo : m.C.text.link) },
+  sectionLabel: { fontSize: 11, fontWeight: '800', color: (m.plain ? '#6B7280' : m.C.text.secondary), letterSpacing: 1, textTransform: 'uppercase' },
   topicTable: { gap: 6 },
-  topicRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFFFF', borderRadius: 10, padding: 10, gap: 8, borderWidth: 0.5, borderColor: '#E5E7EB' },
+  topicRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: (m.plain ? '#FFFFFF' : m.card), borderRadius: 10, padding: 10, gap: 8, borderWidth: 0.5, borderColor: (m.plain ? '#E5E7EB' : m.C.border.default) },
   topicName: { width: 110, fontSize: 12, fontWeight: '600' },
-  topicBarTrack: { flex: 1, height: 8, backgroundColor: '#F3F4F6', borderRadius: 4, overflow: 'hidden' },
+  topicBarTrack: { flex: 1, height: 8, backgroundColor: (m.plain ? '#F3F4F6' : m.C.bg.subtle), borderRadius: 4, overflow: 'hidden' },
   topicBarFill: { height: 8, borderRadius: 4 },
-  barStrong: { backgroundColor: Colors.emerald },
+  barStrong: { backgroundColor: (m.plain ? Colors.emerald : m.C.status.success) },
   barWeak: { backgroundColor: '#F59E0B' },
-  topicScore: { width: 32, fontSize: 12, fontWeight: '700', color: '#6B7280', textAlign: 'right' },
-  secondaryBtn: { backgroundColor: '#FFFFFF', borderRadius: 14, paddingVertical: 16, alignItems: 'center', borderWidth: 1, borderColor: Colors.indigo },
-  secondaryBtnText: { color: Colors.indigo, fontSize: 16, fontWeight: '700' },
+  topicScore: { width: 32, fontSize: 12, fontWeight: '700', color: (m.plain ? '#6B7280' : m.C.text.secondary), textAlign: 'right' },
+  secondaryBtn: { backgroundColor: (m.plain ? '#FFFFFF' : m.card), borderRadius: 14, paddingVertical: 16, alignItems: 'center', borderWidth: 1, borderColor: (m.plain ? Colors.indigo : m.C.brand.primary) },
+  secondaryBtnText: { color: (m.plain ? Colors.indigo : m.C.text.link), fontSize: 16, fontWeight: '700' },
 
   // Review view
-  reviewHeader: { paddingHorizontal: 16, paddingVertical: 12, backgroundColor: '#FFFFFF', borderBottomWidth: 0.5, borderBottomColor: '#E5E7EB', gap: 4 },
-  reviewBackBtn: { fontSize: 14, fontWeight: '600', color: Colors.indigo },
+  reviewHeader: { paddingHorizontal: 16, paddingVertical: 12, backgroundColor: (m.plain ? '#FFFFFF' : m.card), borderBottomWidth: 0.5, borderBottomColor: (m.plain ? '#E5E7EB' : m.C.border.default), gap: 4 },
+  reviewBackBtn: { fontSize: 14, fontWeight: '600', color: (m.plain ? Colors.indigo : m.C.text.link) },
   reviewHeaderTitle: { fontSize: 20, fontWeight: '800' },
-  filterRow: { flexDirection: 'row', padding: 12, gap: 8, backgroundColor: '#F7F8FA', borderBottomWidth: 0.5, borderBottomColor: '#E5E7EB' },
-  filterTab: { flex: 1, paddingVertical: 8, borderRadius: 10, alignItems: 'center', backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E5E7EB' },
-  filterTabActive: { backgroundColor: Colors.indigo, borderColor: Colors.indigo },
-  filterTabText: { fontSize: 13, fontWeight: '600', color: '#6B7280' },
-  filterTabTextActive: { color: '#FFFFFF' },
+  filterRow: { flexDirection: 'row', padding: 12, gap: 8, backgroundColor: (m.plain ? '#F7F8FA' : m.C.bg.subtle), borderBottomWidth: 0.5, borderBottomColor: (m.plain ? '#E5E7EB' : m.C.border.default) },
+  filterTab: { flex: 1, paddingVertical: 8, borderRadius: 10, alignItems: 'center', backgroundColor: (m.plain ? '#FFFFFF' : m.card), borderWidth: 1, borderColor: (m.plain ? '#E5E7EB' : m.C.border.default) },
+  filterTabActive: { backgroundColor: (m.plain ? Colors.indigo : m.C.brand.primary), borderColor: (m.plain ? Colors.indigo : m.C.brand.primary) },
+  filterTabText: { fontSize: 13, fontWeight: '600', color: (m.plain ? '#6B7280' : m.C.text.secondary) },
+  filterTabTextActive: { color: (m.plain ? '#FFFFFF' : m.C.text.onPrimary) },
   reviewContent: { padding: 12, paddingBottom: 48, gap: 8 },
   emptyText: { textAlign: 'center', marginTop: 40, fontSize: 15 },
-  reviewRow: { backgroundColor: '#FFFFFF', borderRadius: 14, overflow: 'hidden', borderWidth: 0.5, borderColor: '#E5E7EB' },
+  reviewRow: { backgroundColor: (m.plain ? '#FFFFFF' : m.card), borderRadius: 14, overflow: 'hidden', borderWidth: 0.5, borderColor: (m.plain ? '#E5E7EB' : m.C.border.default) },
   reviewRowHeader: { flexDirection: 'row', alignItems: 'center', padding: 14, gap: 10 },
-  reviewQNum: { fontSize: 12, fontWeight: '800', color: Colors.indigo, width: 32 },
+  reviewQNum: { fontSize: 12, fontWeight: '800', color: (m.plain ? Colors.indigo : m.C.text.link), width: 32 },
   reviewPreview: { flex: 1, fontSize: 13 },
   reviewIcons: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  reviewFlagIcon: { fontSize: 14, fontWeight: '700', color: '#B45309' },
-  correctIcon: { fontSize: 14, fontWeight: '900', color: Colors.emerald },
-  wrongIcon: { fontSize: 14, fontWeight: '900', color: '#EF4444' },
-  reviewExpanded: { paddingHorizontal: 14, paddingBottom: 14, gap: 12, borderTopWidth: 0.5, borderTopColor: '#E5E7EB' },
+  reviewFlagIcon: { fontSize: 14, fontWeight: '700', color: (m.plain ? '#B45309' : m.C.status.warning) },
+  correctIcon: { fontSize: 14, fontWeight: '900', color: m.C.status.success },
+  wrongIcon: { fontSize: 14, fontWeight: '900', color: m.C.status.error },
+  reviewExpanded: { paddingHorizontal: 14, paddingBottom: 14, gap: 12, borderTopWidth: 0.5, borderTopColor: (m.plain ? '#E5E7EB' : m.C.border.default) },
   reviewFullQ: { fontSize: 14, lineHeight: 21, paddingTop: 12 },
   reviewOptions: { gap: 6 },
-  reviewOpt: { flexDirection: 'row', alignItems: 'flex-start', borderRadius: 10, padding: 10, gap: 10, backgroundColor: '#F7F8FA', borderWidth: 1, borderColor: '#E5E7EB' },
-  reviewOptCorrect: { backgroundColor: '#F0FDFA', borderColor: Colors.emerald },
-  reviewOptWrong:   { backgroundColor: '#FEF2F2', borderColor: '#EF4444' },
-  reviewOptLabel: { fontSize: 12, fontWeight: '800', color: '#6B7280', width: 18 },
-  reviewOptText: { flex: 1, fontSize: 13, color: '#374151' },
-  reviewOptTextCorrect: { color: Colors.emerald, fontWeight: '600' },
-  reviewOptTextWrong:   { color: '#EF4444', fontWeight: '600' },
-  explanationBox: { backgroundColor: '#F3F4F6', borderRadius: 10, padding: 12, borderLeftWidth: 3, borderLeftColor: Colors.indigo },
-  explanationText: { fontSize: 13, color: '#374151', lineHeight: 19 },
+  reviewOpt: { flexDirection: 'row', alignItems: 'flex-start', borderRadius: 10, padding: 10, gap: 10, backgroundColor: (m.plain ? '#F7F8FA' : m.C.bg.subtle), borderWidth: 1, borderColor: (m.plain ? '#E5E7EB' : m.C.border.default) },
+  reviewOptCorrect: { backgroundColor: (m.plain ? '#F0FDFA' : m.C.status.successBg), borderColor: (m.plain ? Colors.emerald : m.C.status.success) },
+  reviewOptWrong:   { backgroundColor: (m.plain ? '#FEF2F2' : m.C.status.errorBg), borderColor: (m.plain ? '#EF4444' : m.C.status.error) },
+  reviewOptLabel: { fontSize: 12, fontWeight: '800', color: (m.plain ? '#6B7280' : m.C.text.secondary), width: 18 },
+  reviewOptText: { flex: 1, fontSize: 13, color: (m.plain ? '#374151' : m.C.text.primary) },
+  reviewOptTextCorrect: { color: m.C.status.success, fontWeight: '600' },
+  reviewOptTextWrong:   { color: m.C.status.error, fontWeight: '600' },
+  explanationBox: { backgroundColor: (m.plain ? '#F3F4F6' : m.C.bg.subtle), borderRadius: 10, padding: 12, borderLeftWidth: 3, borderLeftColor: (m.plain ? Colors.indigo : m.C.brand.primary) },
+  explanationText: { fontSize: 13, color: (m.plain ? '#374151' : m.C.text.primary), lineHeight: 19 },
 
   tutorBtn: {
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: Colors.indigo,
-    backgroundColor: '#FFFFFF',
+    borderColor: (m.plain ? Colors.indigo : m.C.brand.primary),
+    backgroundColor: (m.plain ? '#FFFFFF' : m.card),
     paddingVertical: 12,
     alignItems: 'center',
   },
-  tutorBtnText: { color: Colors.indigo, fontSize: 14, fontWeight: '700' },
+  tutorBtnText: { color: (m.plain ? Colors.indigo : m.C.text.link), fontSize: 14, fontWeight: '700' },
 
 });
+}

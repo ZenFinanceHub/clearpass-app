@@ -14,6 +14,7 @@ import {
   View,
 } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
+import { paywallHref } from '@/src/paywallNav';
 import { useNavigation, useRoute, usePreventRemove } from '@react-navigation/native';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { hazardExitGuard } from '@/src/hazardExitGuard';
@@ -26,7 +27,8 @@ import { getHazardVideoList, getVideoUrl, buildHazardClip, type HazardClipMeta }
 import { isPremium } from '@/src/subscription';
 import { useTheme } from '@/src/theme';
 import { Colors } from '@/src/constants/theme';
-import { checkAndTriggerCelebrations, CelebrationEvent } from '@/src/celebrations';
+import { Icon } from '@/src/ui/Icon';
+import { claimCelebrations, type Celebration } from '@/src/celebrations';
 import { hasStreakMilestone, maybeRequestReview, ReviewTrigger } from '@/src/reviewPrompt';
 import { CelebrationModal } from '@/src/components/CelebrationModal';
 import { ShareCardModal } from '@/src/components/ShareableCard';
@@ -260,9 +262,8 @@ export default function HazardScreen() {
   const { width: winWidth, height: winHeight } = useWindowDimensions();
   const isLandscape = winWidth > winHeight;
 
-  const [celebQueue, setCelebQueue] = useState<CelebrationEvent[]>([]);
   const reviewTriggerRef = useRef<ReviewTrigger | null>(null);
-  const [activeCelebration, setActiveCelebration] = useState<CelebrationEvent | null>(null);
+  const [activeCelebration, setActiveCelebration] = useState<Celebration | null>(null);
   const [showShareCard, setShowShareCard] = useState(false);
   // Index into clipResults/activeClips of the clip currently open in the
   // end-of-session "revisit" modal; null when closed.
@@ -401,7 +402,6 @@ export default function HazardScreen() {
     setReviewClipIndex(null);
     setShowShareCard(false);
     setActiveCelebration(null);
-    setCelebQueue([]);
   }
 
   async function handleFinish(results: HazardClipResult[]) {
@@ -418,35 +418,39 @@ export default function HazardScreen() {
             clipId: r.clipId,
           }))
         : [{ date: new Date().toISOString(), score: total.score, maxScore: total.maxScore, passed: total.passed }];
-      const updated = {
+      let updated = {
         ...progress,
         xp: (progress.xp ?? 0) + xp,
         hazardPerceptionHistory: [...(progress.hazardPerceptionHistory ?? []), ...newEntries],
       };
+      // One celebration for everything reached, recorded on the progress
+      // saved just below (see src/celebrationPlan.ts).
+      let celebration: Celebration | null = null;
+      try {
+        const claimed = await claimCelebrations(updated, { before: progress });
+        updated = claimed.progress;
+        celebration = claimed.celebration;
+      } catch {}
       await saveUserProgress(updated);
       setUserProgress(updated);
 
-      try {
-        const celebEvents = await checkAndTriggerCelebrations(updated);
-        if (celebEvents.length > 0) {
-          // Streak review prompt only after a passed hazard session.
-          if (hasStreakMilestone(celebEvents) && newEntries.every(e => e.passed)) {
-            reviewTriggerRef.current = 'streak_milestone';
-          }
-          pendingHomeRef.current = true;
-          setActiveCelebration(celebEvents[0]);
-          setCelebQueue(celebEvents.slice(1));
-          return;
+      if (celebration) {
+        // Streak review prompt only after a passed hazard session.
+        if (hasStreakMilestone(celebration.events) && newEntries.every(e => e.passed)) {
+          reviewTriggerRef.current = 'streak_milestone';
         }
-      } catch {}
+        pendingHomeRef.current = true;
+        setActiveCelebration(celebration);
+        return;
+      }
     }
     if (singleClipMode) {
       // Already clears the one field (phase) that causes stale-screen
       // resurfacing — see resetToStartScreen's comment. reviewClipIndex/
       // showShareCard/activeCelebration are never read once phase leaves
-      // 'results' (they only feed that phase's render block), and
-      // celebQueue is already empty here (the branch above returns early
-      // whenever it isn't). Nothing else to reset.
+      // 'results' (they only feed that phase's render block), and no
+      // celebration is pending here (the branch above returns early
+      // whenever there is one). Nothing else to reset.
       setSingleClipMode(false);
       setPhase('info');
     } else {
@@ -456,25 +460,19 @@ export default function HazardScreen() {
   }
 
   function handleCelebDismiss() {
-    const [next, ...rest] = celebQueue;
-    if (next) {
-      setActiveCelebration(next);
-      setCelebQueue(rest);
-    } else {
-      setActiveCelebration(null);
-      const trigger = reviewTriggerRef.current;
-      reviewTriggerRef.current = null;
-      if (trigger) void maybeRequestReview(trigger);
-      if (pendingHomeRef.current) {
-        pendingHomeRef.current = false;
-        if (singleClipMode) {
-          // Same reasoning as handleFinish's singleClipMode branch above.
-          setSingleClipMode(false);
-          setPhase('info');
-        } else {
-          resetToStartScreen();
-          router.replace('/(tabs)/home');
-        }
+    setActiveCelebration(null);
+    const trigger = reviewTriggerRef.current;
+    reviewTriggerRef.current = null;
+    if (trigger) void maybeRequestReview(trigger);
+    if (pendingHomeRef.current) {
+      pendingHomeRef.current = false;
+      if (singleClipMode) {
+        // Same reasoning as handleFinish's singleClipMode branch above.
+        setSingleClipMode(false);
+        setPhase('info');
+      } else {
+        resetToStartScreen();
+        router.replace('/(tabs)/home');
       }
     }
   }
@@ -697,7 +695,7 @@ export default function HazardScreen() {
         <View style={[styles.bg, styles.centerFill, { backgroundColor: theme.backgroundColor }]}>
           <OfflineBanner />
           <View style={styles.comingSoonCard}>
-            <Text style={styles.comingSoonEmoji}>{'[V]'}</Text>
+            <View style={styles.comingSoonEmoji}><Icon name="videocam-outline" size={48} color={Colors.indigo} /></View>
             <Text style={[styles.heading, { fontSize: theme.fontSize(22), color: theme.textColor, textAlign: 'center' }]}>
               {'Hazard Perception'}
             </Text>
@@ -800,7 +798,7 @@ export default function HazardScreen() {
           <View style={styles.paywallOverlay}>
             <PaywallPrompt
               reason="hazard"
-              onUpgrade={() => { setShowPaywall(false); router.push('/paywall'); }}
+              onUpgrade={() => { setShowPaywall(false); router.push(paywallHref('hazard', '/(tabs)/hazard') as never); }}
               onDismiss={() => setShowPaywall(false)}
             />
           </View>
@@ -1246,7 +1244,7 @@ v.addEventListener('ended', function() { window.ReactNativeWebView.postMessage(J
       </View>
     </ScrollView>
     {activeCelebration && (
-      <CelebrationModal event={activeCelebration} onDismiss={handleCelebDismiss} />
+      <CelebrationModal event={activeCelebration.events[0]} also={activeCelebration.also} onDismiss={handleCelebDismiss} />
     )}
     {showShareCard && (
       <ShareCardModal
@@ -1608,5 +1606,5 @@ const styles = StyleSheet.create({
     maxWidth: 360,
     width: '90%' as any,
   },
-  comingSoonEmoji: { fontSize: 48, fontWeight: '900', color: Colors.indigo },
+  comingSoonEmoji: { alignItems: 'center' },
 });

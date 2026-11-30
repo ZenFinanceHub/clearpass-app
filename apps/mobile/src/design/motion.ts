@@ -29,5 +29,5 @@ export const REDUCED_MOTION_SETTING = {
   key: 'reduceMotion',
   label: 'Reduce Motion',
   description: 'Turns off moving animations, such as the road and car on Home.',
-  icon: '[ rm ]',
+  icon: '🎞️',
 } as const;

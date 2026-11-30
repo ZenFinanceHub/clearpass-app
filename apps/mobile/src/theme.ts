@@ -1,41 +1,27 @@
+import { useMemo } from 'react';
 import { useAccessibility } from './AccessibilityContext';
-import { Colors } from './constants/theme';
+import { legacyThemeColors } from './design/legacyTheme';
 export { Colors, Typography, Radii } from './constants/theme';
 // ClearPass 2.0 (ui_v2) theme. The legacy `useTheme` below keeps driving every
-// existing screen unchanged; new and migrated screens use `useDesignTheme`.
+// existing screen; new and migrated screens use `useDesignTheme`.
 export { useDesignTheme, DesignThemeProvider } from './design';
 
+/**
+ * Legacy theme hook. Colours come from src/design/legacyTheme.ts: unchanged
+ * without High Contrast, ClearPass 2.0 High Contrast tokens with it. `colors`
+ * (the full token set) and `strokes` replace hard-coded hex values and
+ * border widths in legacy screens.
+ */
 export function useTheme() {
   const { settings } = useAccessibility();
   const { creamBackground: bg, highContrast: hc, largeText: lt, wordSpacing: ws, dyslexiaFont: df, darkMode: dm } = settings;
 
-  const shared = {
+  return useMemo(() => ({
     highContrast: hc,
     fontFamily: df ? 'OpenDyslexic-Regular' : undefined,
     fontSize: (base: number) => base * (lt ? 1.2 : 1),
     letterSpacing: ws ? 1.5 : 0,
     lineHeight: (base: number) => base * (lt ? 1.2 : 1) * (ws ? 1.5 : 1),
-  };
-
-  if (dm) {
-    return {
-      ...shared,
-      backgroundColor: '#0A0A0F',
-      cardColor: Colors.darkSurface,
-      textColor: '#FFFFFF',
-      subTextColor: '#9CA3AF',
-      borderColor: hc ? '#FFFFFF' : '#1F2937',
-      primaryColor: Colors.indigoDark,
-    };
-  }
-
-  return {
-    ...shared,
-    backgroundColor: bg ? '#FFFBF0' : '#F7F8FA',
-    cardColor: '#FFFFFF',
-    textColor: hc ? '#000000' : '#111827',
-    subTextColor: hc ? '#000000' : '#6B7280',
-    borderColor: hc ? '#000000' : '#E5E7EB',
-    primaryColor: Colors.indigo,
-  };
+    ...legacyThemeColors({ darkMode: dm, highContrast: hc, creamBackground: bg }),
+  }), [bg, hc, lt, ws, df, dm]);
 }

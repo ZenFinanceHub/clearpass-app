@@ -4,6 +4,7 @@ import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Alert } from './CrossPlatformAlert';
 import { loadUserProgress } from './storage';
+import { countdownBody, learnerReadiness } from './readinessData';
 import { buildNudgePlan, reminderDefaultsToApply, type ReminderAskState } from './studyNudges';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -218,7 +219,7 @@ export async function enableStudyReminders(hour = 19, minute = 0): Promise<boole
   });
   await rescheduleStudyNudges();
   if (hasFutureTest && !settings.testCountdown) {
-    try { await scheduleTestCountdown(testDateIso!, progress?.readinessScore ?? 0); } catch {}
+    try { await scheduleTestCountdown(testDateIso!, learnerReadiness(progress).value); } catch {}
   }
   return true;
 }
@@ -269,7 +270,7 @@ export async function ensureReminderDefaults(): Promise<void> {
     const testDateIso = progress?.testDate ?? null;
     if (settings.testCountdown && testDateIso && new Date(testDateIso) > new Date()
         && !(await AsyncStorage.getItem(KEY_TEST_COUNTDOWN))) {
-      try { await scheduleTestCountdown(testDateIso, progress?.readinessScore ?? 0); } catch {}
+      try { await scheduleTestCountdown(testDateIso, learnerReadiness(progress).value); } catch {}
     }
   } catch {}
 }
@@ -363,7 +364,7 @@ export async function scheduleTestCountdown(
     const id = await Notifications.scheduleNotificationAsync({
       content: {
         title: `Theory test in ${label} 🚗`,
-        body: `You're ${readinessPct}% ready — keep going, you've got this!`,
+        body: countdownBody(readinessPct),
         sound: true,
       },
       trigger: {

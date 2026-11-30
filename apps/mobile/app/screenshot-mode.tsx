@@ -126,7 +126,7 @@ function ScreenshotModeSeeder() {
   return (
     <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
       <View style={styles.warning}>
-        <Text style={styles.warningText}>{'[!] SCREENSHOT MODE -- DEV ONLY [!]'}</Text>
+        <Text style={styles.warningText}>{'⚠️ SCREENSHOT MODE: DEV ONLY ⚠️'}</Text>
         <Text style={styles.warningSubtext}>{'Never shipped to real users'}</Text>
       </View>
 

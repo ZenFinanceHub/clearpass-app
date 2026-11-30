@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { router } from 'expo-router';
 import { supabase } from '@/src/supabase';
+import { Icon } from '@/src/ui/Icon';
 
 export default function ForgotPasswordScreen() {
   const [email, setEmail]     = useState('');
@@ -52,7 +53,7 @@ export default function ForgotPasswordScreen() {
 
         {sent ? (
           <View style={styles.successBox}>
-            <Text style={styles.successIcon}>{'[OK]'}</Text>
+            <Icon name="mail-outline" size={28} color="#4ADE80" />
             <Text style={styles.successTitle}>{'Check your email'}</Text>
             <Text style={styles.successText}>{"We've sent a password reset link to "}<Text style={styles.successEmail}>{email.trim()}</Text></Text>
             <TouchableOpacity style={styles.backToSignIn} onPress={() => router.replace('/auth/signin')} activeOpacity={0.85}>
@@ -129,7 +130,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
   },
-  successIcon: { fontSize: 18, color: '#4ADE80', fontWeight: '900' },
   successTitle: { fontSize: 20, fontWeight: '800', color: '#F1F0FF' },
   successText: { fontSize: 14, color: '#6B7280', textAlign: 'center', lineHeight: 20 },
   successEmail: { color: '#A78BFA', fontWeight: '600' },

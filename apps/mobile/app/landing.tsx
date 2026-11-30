@@ -16,7 +16,7 @@ import { ScaleButton } from '@/src/components/ScaleButton';
 
 const FEATURES = [
   { icon: '🦔', title: 'Ask Pip', desc: 'Ask anything. Get clear explanations from real conversational AI.' },
-  { icon: '📊', title: 'Pass Probability', desc: 'Live prediction of your pass chance, updated after every session.' },
+  { icon: '📊', title: 'Readiness Estimate', desc: 'A live estimate of how ready you are, updated after every session.' },
   { icon: '📝', title: 'Full Mock Tests', desc: '50 questions, 57 minutes, full DVSA format.' },
   { icon: '📅', title: 'Smart Study Plan', desc: 'A personalised day-by-day plan built around your test date.' },
   { icon: '⚠️', title: 'Hazard Perception', desc: 'Video clips with real scoring — just like the actual test.' },
@@ -122,7 +122,7 @@ export default function LandingPage() {
           {[
             { n: '1', t: 'Create your free account', d: 'Set your test date and we\'ll build your personalised plan instantly.' },
             { n: '2', t: 'Follow your study plan', d: 'Your plan adapts as you learn, focusing time where it matters most.' },
-            { n: '3', t: 'Pass first time', d: 'When your pass probability hits 85%+ you\'re ready to book.' },
+            { n: '3', t: 'Pass first time', d: 'Pass your mocks and reach Test Ready (a readiness estimate of 80%+) before you book.' },
           ].map((step) => (
             <View key={step.n} style={styles.stepRow}>
               <View style={styles.stepCircle}>
@@ -143,7 +143,7 @@ export default function LandingPage() {
           <Text style={styles.waitlistSub}>{'Sign up for early access. Practise 10 questions a day free, no card needed.'}</Text>
           {waitlistStatus === 'done' ? (
             <View style={styles.waitlistSuccess}>
-              <Text style={styles.waitlistSuccessText}>{'[OK] You are on the list!'}</Text>
+              <Text style={styles.waitlistSuccessText}>{'✓ You are on the list!'}</Text>
             </View>
           ) : (
             <View style={styles.waitlistRow}>

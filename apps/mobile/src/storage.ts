@@ -1,8 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
-import { QuestionState, TopicCategory, UserProgress } from '@clearpass/core';
+import { QuestionState, TopicCategory, UserProgress, checkAchievements } from '@clearpass/core';
 import { supabase } from './supabase';
 import { ONBOARDING_KEY, ONBOARDING_READ_KEYS, hasSeenOnboardingFrom } from './onboardingState';
+import { withCurrentReadiness } from './readinessData';
 
 const KEYS = {
   USER_PROGRESS:    '@clearpass/user_progress',
@@ -86,7 +87,8 @@ export async function syncProgressToCloud(progress: UserProgress): Promise<void>
       .upsert(
         {
           id: user.id,
-          progress: progress as unknown as Record<string, unknown>,
+          // D24: the stored readinessScore is always the shared estimate.
+          progress: withCurrentReadiness(progress) as unknown as Record<string, unknown>,
           updated_at: new Date().toISOString(),
         },
         { onConflict: 'id' },
@@ -114,7 +116,9 @@ export async function loadProgressFromCloud(): Promise<UserProgress | null> {
   }
 }
 
-export async function saveUserProgress(progress: UserProgress): Promise<void> {
+export async function saveUserProgress(input: UserProgress): Promise<void> {
+  // D24: never store a readinessScore from the retired formula.
+  const progress = withCurrentReadiness(input);
   await AsyncStorage.setItem(KEYS.USER_PROGRESS, JSON.stringify(progress));
   try {
     const state = await NetInfo.fetch();
@@ -128,17 +132,42 @@ export async function saveUserProgress(progress: UserProgress): Promise<void> {
   }
 }
 
+/**
+ * Unlock (once, with their XP) any achievements this progress already
+ * qualifies for but doesn't list. Achievements were only ever checked at the
+ * end of a practice session or mock, so progress that reached a threshold
+ * some other way (hazard sessions, streaks, the local seed, progress from
+ * another device) showed them LOCKED while the matching celebration had
+ * already played. checkAchievements skips ids already listed, so this never
+ * awards anything twice.
+ */
+export function reconcileAchievements(progress: UserProgress): { progress: UserProgress; changed: boolean } {
+  // D24: judge Test Ready on the shared readiness estimate, not whatever
+  // readinessScore was stored (an older version stored a different formula).
+  // Achievements already earned stay earned: checkAchievements only adds.
+  const current = withCurrentReadiness(progress);
+  const { newAchievements, updatedProgress } = checkAchievements(current);
+  if (newAchievements.length > 0) return { progress: updatedProgress, changed: true };
+  return current === progress ? { progress, changed: false } : { progress: current, changed: true };
+}
+
 export async function loadUserProgress(): Promise<UserProgress | null> {
   const cloud = await loadProgressFromCloud();
+  let loaded: UserProgress;
   if (cloud) {
-    await AsyncStorage.setItem(KEYS.USER_PROGRESS, JSON.stringify(cloud));
-    return cloud;
+    loaded = cloud;
+  } else {
+    const raw = await AsyncStorage.getItem(KEYS.USER_PROGRESS);
+    if (!raw) return null;
+    loaded = { ...createFreshUserProgress(), ...(JSON.parse(raw) as Partial<UserProgress>) } as UserProgress;
   }
-  const raw = await AsyncStorage.getItem(KEYS.USER_PROGRESS);
-  if (!raw) return null;
-  const loaded = JSON.parse(raw) as Partial<UserProgress>;
-  const defaults = createFreshUserProgress();
-  return { ...defaults, ...loaded } as UserProgress;
+  const r = reconcileAchievements(loaded);
+  if (r.changed) {
+    await saveUserProgress(r.progress);
+  } else if (cloud) {
+    await AsyncStorage.setItem(KEYS.USER_PROGRESS, JSON.stringify(cloud));
+  }
+  return r.progress;
 }
 
 export async function saveQuestionStates(

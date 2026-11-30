@@ -20,10 +20,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '@/src/supabase';
 import { APP_STORE_REVIEW_URL, PLAY_STORE_URL } from '@/lib/links';
 import { loadUserProgress, saveUserProgress, createFreshUserProgress } from '@/src/storage';
+import { validateTestDateInput } from '@/src/testDateRules';
 import { awardXp } from '@clearpass/core';
 import { useTheme } from '@/src/theme';
 import { CelebrationModal } from '@/src/components/CelebrationModal';
 import { Colors } from '@/src/constants/theme';
+import { Icon } from '@/src/ui/Icon';
 
 // ── Shared storage helpers (imported by home + settings) ──────────────────────
 
@@ -47,17 +49,6 @@ export async function hasSubmittedResult(): Promise<boolean> {
 async function saveTestResult(result: TestResult): Promise<void> {
   await AsyncStorage.setItem(RESULT_KEY, JSON.stringify(result));
   await AsyncStorage.setItem(SUBMITTED_KEY, 'true');
-}
-
-function parseDdMmYyyy(input: string): string | null {
-  const match = input.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-  if (!match) return null;
-  const day   = parseInt(match[1], 10);
-  const month = parseInt(match[2], 10) - 1;
-  const year  = parseInt(match[3], 10);
-  const d = new Date(year, month, day);
-  if (isNaN(d.getTime()) || d.getMonth() !== month) return null;
-  return d.toISOString();
 }
 
 // ── PassedFlow ─────────────────────────────────────────────────────────────────
@@ -250,8 +241,10 @@ function ResitFlow() {
   const [saving,    setSaving]    = useState(false);
 
   async function handleUpdatePlan() {
-    const parsed = parseDdMmYyyy(dateInput.trim());
-    if (!parsed) { setDateError('Enter a valid date in DD/MM/YYYY format'); return; }
+    // D25: same validation as onboarding and /auth/testdate (testDateRules).
+    const checked = validateTestDateInput(dateInput, new Date(), 'tap "Back" if you haven’t booked it yet');
+    if (checked.error !== null) { setDateError(checked.error); return; }
+    const parsed = checked.iso;
     if (saving) return;
     setSaving(true);
     try {
@@ -285,7 +278,7 @@ function ResitFlow() {
       </TouchableOpacity>
 
       <View style={[styles.resitCard, { backgroundColor: theme.cardColor }]}>
-        <Text style={[styles.resitIcon, { color: Colors.indigo }]}>{'[OK]'}</Text>
+        <View style={styles.resitIcon}><Icon name="heart-outline" size={26} color={Colors.indigo} /></View>
         <Text style={[styles.resitHeading, { color: theme.textColor }]}>{"Don't worry"}</Text>
         <Text style={[styles.resitStat, { color: Colors.indigo }]}>
           {'More than half of car theory tests end in a fail. Resits are common.'}
@@ -538,7 +531,7 @@ const styles = StyleSheet.create({
     borderTopWidth: 4,
     borderTopColor: Colors.indigo,
   },
-  resitIcon:    { fontSize: 20, fontWeight: '900', letterSpacing: 1 },
+  resitIcon:    { alignItems: 'center' },
   resitHeading: { fontSize: 26, fontWeight: '900', textAlign: 'center' },
   resitStat:    { fontSize: 14, fontWeight: '700', textAlign: 'center', lineHeight: 20 },
   resitBody:    { fontSize: 14, textAlign: 'center', lineHeight: 20 },

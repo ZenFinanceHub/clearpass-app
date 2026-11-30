@@ -255,7 +255,7 @@ function RoadmapCard({ vm, progress, wide }: { vm: HomeViewModel; progress: User
         <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8, rowGap: 4, paddingVertical: 6 }}>
           <Text variant="heading" weight={700} numberOfLines={2}>{copy.roadmap.title}</Text>
           {/* Journey start: no score badge; the status line below explains instead. */}
-          {!r.journeyStart && <View><Badge label={r.badge} tone="solid" /></View>}
+          {!r.journeyStart && <View testID="roadmap-badge"><Badge label={r.badge} tone="solid" /></View>}
         </View>
         <Pressable
           onPress={() => setShowInfo((v) => !v)}

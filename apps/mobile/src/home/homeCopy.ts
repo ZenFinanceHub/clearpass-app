@@ -25,7 +25,8 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 
 export const copy = {
   greeting: {
-    title: (name: string | null) => (name ? `Hi ${name}` : 'Hi there'),
+    // The title ("Hi Sam" / "Hi there") is greetingTitle() in src/displayName.ts,
+    // shared with the flag-off Home so both treat placeholder names the same.
     loading: 'Getting your plan ready…',
     error: "We couldn't load your progress.",
     new: "Let's get your theory test prep started.",
@@ -106,11 +107,11 @@ export const copy = {
   },
   roadmap: {
     title: 'Road to Test Ready',
-    readyBadge: (n: number) => `${n}% ready`,
+    readyBadge: (n: number) => `Readiness estimate ${n}%`,
     journeyBadge: 'Journey started',
-    journeyLine: (needed: number) => `Answer ${plural(needed, 'more question')} to see your readiness score.`,
+    journeyLine: (needed: number) => `Answer ${plural(needed, 'more question')} to see your readiness estimate.`,
     explainer:
-      '“% ready” estimates your chance of passing, from your mock scores, accuracy and topic coverage. The road shows four milestones: Road signs, Rules, Hazards and Test ready.',
+      'Your readiness estimate is a rough guide to how prepared you are, from your recent mock scores, practice accuracy, topic coverage and study streak. It is an estimate, not a guarantee or a prediction of your test result. It stays at 60% or below until you take a mock test, and under 80% (Test Ready) until you pass one of your last three mocks. The road shows four milestones: Road signs, Rules, Hazards and Test ready.',
   },
   quick: { mock: 'Mock tests', hazards: 'Hazards', signs: 'Road signs', pip: 'Ask Pip' },
   pro: {

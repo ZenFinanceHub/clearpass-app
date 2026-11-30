@@ -398,8 +398,14 @@ function RootLayout() {
       if (incomplete || stale) {
         const firstTime = !status.questions;
         if (firstTime) setShowCachingToast(true);
-        await Promise.all([cacheQuestions(), cacheHighwayCode(), cacheRoadSigns()]);
-        if (firstTime) setTimeout(() => setShowCachingToast(false), 3000);
+        try {
+          await Promise.all([cacheQuestions(), cacheHighwayCode(), cacheRoadSigns()]);
+        } catch {
+          // e.g. storage full: the app still reads the bundled content.
+        } finally {
+          // Always hide it: a failed write used to leave the toast up for good.
+          if (firstTime) setTimeout(() => setShowCachingToast(false), 3000);
+        }
       }
     })();
 
@@ -451,6 +457,8 @@ function RootLayout() {
             <Stack.Screen name="confirm-parent" options={{ headerShown: false }} />
             <Stack.Screen name="screenshot-mode" options={{ headerShown: false }} />
             <Stack.Screen name="study-plan" options={{ headerShown: false }} />
+            {/* Draws its own header with a back button; the default one doubled it (UX-R 13). */}
+            <Stack.Screen name="linked-instructors" options={{ headerShown: false }} />
           </Stack>
           <StatusBar style="light" />
           {/* Pip FAB — opens Ask Pip; hidden when already on tutor tab, or while

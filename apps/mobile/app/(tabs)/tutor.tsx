@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BackHandler,
   Keyboard,
@@ -12,11 +12,12 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
+import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
 import * as Sentry from '@sentry/react-native';
 import { Pip } from '@/src/components/Pip';
 import { MarkdownText } from '@/src/components/MarkdownText';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { paywallHref } from '@/src/paywallNav';
 import { getAccessToken } from '@/src/getAccessToken';
 import { handleSessionExpired } from '@/src/handleSessionExpired';
 import { useTheme } from '@/src/theme';
@@ -127,7 +128,12 @@ function windowMessages(all: Msg[]): Msg[] {
 export default function TutorScreen() {
   useFeatureUsed('ask_pip');
   const theme = useTheme();
-  const tabBarHeight = useBottomTabBarHeight();
+  const styles = useTutorStyles();
+  // Not the useBottomTabBarHeight hook: it throws outside a tab navigator, and this
+  // screen is also the /aitutor alias (a stack screen, no tab bar), where that
+  // crash sent the learner to the error boundary and / (F5, UX-R item 8).
+  // Inside the tabs this is the same value the hook returns.
+  const tabBarHeight = React.useContext(BottomTabBarHeightContext) ?? 0;
   const params = useLocalSearchParams<{
     questionText?: string;
     userAnswerText?: string;
@@ -384,7 +390,7 @@ export default function TutorScreen() {
             <View style={[styles.bubble, msg.role === 'user' ? styles.bubbleUser : styles.bubbleTutor]}>
               <MarkdownText
                 content={msg.content}
-                color={msg.role === 'user' ? '#FFFFFF' : '#111827'}
+                color={msg.role === 'user' ? (theme.isDark || theme.highContrast ? theme.colors.text.onPrimary : '#FFFFFF') : theme.isDark || theme.highContrast ? theme.colors.text.primary : '#111827'}
                 fontFamily={theme.fontFamily}
                 fontSize={theme.fontSize(14)}
                 lineHeight={theme.lineHeight(21)}
@@ -468,7 +474,7 @@ export default function TutorScreen() {
           {!rateLimited.isPro && (
             <TouchableOpacity
               style={styles.sessionExpiredBtn}
-              onPress={() => router.push('/paywall')}
+              onPress={() => router.push(paywallHref('ai', '/(tabs)/tutor') as never)}
               activeOpacity={0.85}
             >
               <Text style={styles.sessionExpiredBtnText}>{'Upgrade'}</Text>
@@ -495,7 +501,7 @@ export default function TutorScreen() {
             disabled={!canSend}
             activeOpacity={0.8}
           >
-            <Ionicons name="arrow-up-circle" size={36} color={canSend ? Colors.indigo : Colors.border} />
+            <Ionicons name="arrow-up-circle" size={36} color={canSend ? (theme.highContrast || theme.isDark ? theme.colors.brand.primary : Colors.indigo) : theme.colors.border.strong} />
           </TouchableOpacity>
         </View>
       )}
@@ -503,7 +509,24 @@ export default function TutorScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+/**
+ * UX-R items 3 and 6: the stylesheet is built from the theme. Plain light mode
+ * keeps the existing colours except pairs that failed WCAG AA; Dark Mode and
+ * High Contrast take ClearPass 2.0 tokens (hard-coded white surfaces made Dark
+ * Mode's white text invisible, and High Contrast changed nothing here).
+ */
+function themePalette(theme: ReturnType<typeof useTheme>) {
+  return { C: theme.colors, card: theme.cardColor, plain: !theme.isDark && !theme.highContrast };
+}
+type ThemePalette = ReturnType<typeof themePalette>;
+
+function useTutorStyles() {
+  const theme = useTheme();
+  return useMemo(() => makeStyles(themePalette(theme)), [theme]);
+}
+
+function makeStyles(m: ThemePalette) {
+  return StyleSheet.create({
   flex: { flex: 1 },
 
   messagesContent: {
@@ -520,7 +543,7 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: '#F3F4F6',
+    backgroundColor: (m.plain ? '#F3F4F6' : m.C.bg.subtle),
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
@@ -536,46 +559,46 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   bubbleUser: {
-    backgroundColor: Colors.indigo,
+    backgroundColor: (m.plain ? Colors.indigo : m.C.brand.primary),
     borderBottomRightRadius: 4,
   },
   bubbleTutor: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: (m.plain ? '#FFFFFF' : m.card),
     borderBottomLeftRadius: 4,
     borderWidth: 0.5,
-    borderColor: Colors.border,
+    borderColor: (m.plain ? Colors.border : m.C.border.default),
   },
   bubbleTyping: { paddingVertical: 14, minWidth: 60, alignItems: 'center' },
   bubbleText: { fontSize: 14, lineHeight: 21 },
-  bubbleTextUser: { color: '#FFFFFF' },
-  bubbleTextTutor: { color: '#111827' },
-  typingDots: { fontSize: 20, fontWeight: '800', color: Colors.indigo, letterSpacing: 2 },
+  bubbleTextUser: { color: (m.plain ? '#FFFFFF' : m.C.text.onPrimary) },
+  bubbleTextTutor: { color: (m.plain ? '#111827' : m.C.text.primary) },
+  typingDots: { fontSize: 20, fontWeight: '800', color: (m.plain ? Colors.indigo : m.C.text.link), letterSpacing: 2 },
 
   bubbleTime: { fontSize: 10, fontWeight: '500', alignSelf: 'flex-end' },
-  timeUser: { color: 'rgba(255,255,255,0.6)' },
-  timeTutor: { color: '#6B7280' },
+  timeUser: { color: (m.plain ? 'rgba(255,255,255,0.88)' : m.C.text.onPrimary) },
+  timeTutor: { color: (m.plain ? '#6B7280' : m.C.text.secondary) },
 
   inputBar: {
     flexDirection: 'row',
     alignItems: 'flex-end',
     paddingHorizontal: 12,
     paddingVertical: 10,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: (m.plain ? '#FFFFFF' : m.card),
     borderTopWidth: 0.5,
-    borderTopColor: Colors.border,
+    borderTopColor: (m.plain ? Colors.border : m.C.border.default),
     gap: 8,
   },
   textInput: {
     flex: 1,
-    backgroundColor: '#F3F4F6',
+    backgroundColor: (m.plain ? '#F3F4F6' : m.C.bg.subtle),
     borderRadius: 20,
     paddingHorizontal: 16,
     paddingVertical: 10,
     fontSize: 14,
-    color: '#111827',
+    color: (m.plain ? '#111827' : m.C.text.primary),
     maxHeight: 120,
     borderWidth: 0.5,
-    borderColor: Colors.border,
+    borderColor: (m.plain ? Colors.border : m.C.border.default),
   },
   sendBtn: { paddingBottom: 2 },
   sendBtnDisabled: { opacity: 0.4 },
@@ -588,24 +611,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 16,
     paddingVertical: 12,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: (m.plain ? '#FFFFFF' : m.card),
     borderTopWidth: 0.5,
-    borderTopColor: Colors.border,
+    borderTopColor: (m.plain ? Colors.border : m.C.border.default),
     gap: 12,
   },
-  sessionExpiredText: { flex: 1, fontSize: 13, color: Colors.mutedText, lineHeight: 18 },
+  sessionExpiredText: { flex: 1, fontSize: 13, color: (m.plain ? Colors.mutedText : m.C.text.secondary), lineHeight: 18 },
   sessionExpiredBtn: {
-    backgroundColor: Colors.indigo,
+    backgroundColor: (m.plain ? Colors.indigo : m.C.brand.primary),
     borderRadius: 20,
     paddingHorizontal: 16,
     paddingVertical: 10,
   },
-  sessionExpiredBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
+  sessionExpiredBtnText: { color: (m.plain ? '#FFFFFF' : m.C.text.onPrimary), fontSize: 13, fontWeight: '700' },
 
   thinkingBar: {
     paddingHorizontal: 16,
     paddingVertical: 6,
-    backgroundColor: Colors.indigoBg,
+    backgroundColor: (m.plain ? Colors.indigoBg : m.C.bg.brandSubtle),
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -614,18 +637,18 @@ const styles = StyleSheet.create({
     height: 3,
     width: 36,
     borderRadius: 2,
-    backgroundColor: Colors.indigo,
+    backgroundColor: (m.plain ? Colors.indigo : m.C.brand.primary),
   },
-  thinkingBarText: { fontSize: 12, color: Colors.indigo, fontWeight: '600' },
+  thinkingBarText: { fontSize: 12, color: (m.plain ? Colors.indigo : m.C.text.link), fontWeight: '600' },
 
   // Back control — styled like mock.tsx's '< Back to Results'
   // (reviewHeader/reviewBackBtn)
-  backRow: { paddingHorizontal: 16, paddingVertical: 12, backgroundColor: '#FFFFFF', borderBottomWidth: 0.5, borderBottomColor: '#E5E7EB' },
-  backRowText: { fontSize: 14, fontWeight: '600', color: Colors.indigo },
+  backRow: { paddingHorizontal: 16, paddingVertical: 12, backgroundColor: (m.plain ? '#FFFFFF' : m.card), borderBottomWidth: 0.5, borderBottomColor: (m.plain ? '#E5E7EB' : m.C.border.default) },
+  backRowText: { fontSize: 14, fontWeight: '600', color: (m.plain ? Colors.indigo : m.C.text.link) },
 
   // Pip header banner
   scopeBanner: {
-    backgroundColor: Colors.indigo,
+    backgroundColor: (m.plain ? Colors.indigo : m.C.brand.primary),
     paddingHorizontal: 16,
     paddingVertical: 10,
     flexDirection: 'row',
@@ -633,25 +656,26 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   pipHeaderTextCol: { flex: 1 },
-  pipHeaderTitle: { fontSize: 16, fontWeight: '800', color: '#FFFFFF' },
-  pipHeaderSub: { fontSize: 11, color: 'rgba(255,255,255,0.75)', fontWeight: '500', marginTop: 1 },
+  pipHeaderTitle: { fontSize: 16, fontWeight: '800', color: (m.plain ? '#FFFFFF' : m.C.text.onPrimary) },
+  pipHeaderSub: { fontSize: 11, color: (m.plain ? 'rgba(255,255,255,0.92)' : m.C.text.onPrimary), fontWeight: '500', marginTop: 1 },
 
   // Empty state
   emptyState: { alignItems: 'center', paddingVertical: 32, gap: 8 },
-  emptyTitle: { fontSize: 20, fontWeight: '800', color: Colors.textPrimary },
-  emptySub: { fontSize: 14, color: Colors.mutedText, textAlign: 'center', lineHeight: 20 },
+  emptyTitle: { fontSize: 20, fontWeight: '800', color: (m.plain ? Colors.textPrimary : m.C.text.primary) },
+  emptySub: { fontSize: 14, color: (m.plain ? Colors.mutedText : m.C.text.secondary), textAlign: 'center', lineHeight: 20 },
 
   // Starter prompts
   starterGrid: { gap: 8, marginTop: 8 },
   starterChip: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: (m.plain ? '#FFFFFF' : m.card),
     borderRadius: 12,
     paddingHorizontal: 16,
     paddingVertical: 12,
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: (m.plain ? Colors.border : m.C.border.default),
     alignSelf: 'flex-start',
     maxWidth: '90%',
   },
-  starterChipText: { fontSize: 14, color: Colors.indigo, fontWeight: '600' },
+  starterChipText: { fontSize: 14, color: (m.plain ? Colors.indigo : m.C.text.link), fontWeight: '600' },
 });
+}
