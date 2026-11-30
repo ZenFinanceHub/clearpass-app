@@ -39,8 +39,16 @@ describe("backendGuard", () => {
     expect(backendProblems({ NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:55321" })).toEqual([]);
   });
 
-  it("leaves missing values to lib/supabase.ts (runtime throw)", () => {
-    expect(backendProblems({ VERCEL_ENV: "preview" })).toEqual([]);
+  it("fails a hosted preview build when a backend is not named (pages would fall back to production)", () => {
+    expect(backendProblems({ VERCEL_ENV: "preview" })).toHaveLength(2);
+    expect(backendProblems({ VERCEL_ENV: "preview", NEXT_PUBLIC_SUPABASE_URL: staging.NEXT_PUBLIC_SUPABASE_URL })).toEqual([
+      "NEXT_PUBLIC_API_URL is not set in a Vercel preview build (the app would fall back to production)",
+    ]);
+    expect(backendProblems({ VERCEL_ENV: "development", NEXT_PUBLIC_API_URL: "  " })).toHaveLength(2);
+  });
+
+  it("on a developer machine, missing values are left to lib/supabase.ts (runtime throw)", () => {
+    expect(backendProblems({})).toEqual([]);
   });
 
   it("assertBackendAllowed throws with the variable names", () => {

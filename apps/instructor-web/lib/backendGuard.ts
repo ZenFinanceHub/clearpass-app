@@ -17,6 +17,8 @@ export const PRODUCTION_HOSTS = [
 ];
 
 export type BackendEnv = {
+  // Index signature so process.env (NodeJS.ProcessEnv) is assignable.
+  [key: string]: string | undefined;
   VERCEL_ENV?: string;
   NEXT_PUBLIC_APP_ENV?: string;
   NEXT_PUBLIC_SUPABASE_URL?: string;
@@ -42,13 +44,21 @@ export function backendProblems(env: BackendEnv): string[] {
       : [`NEXT_PUBLIC_APP_ENV must be "production" in a Vercel production build (got "${appEnv}")`];
   }
 
+  // Pages fall back to the production API when NEXT_PUBLIC_API_URL is unset,
+  // so a hosted non-production build must name both backends explicitly.
+  const missing = vercelEnv
+    ? (["NEXT_PUBLIC_SUPABASE_URL", "NEXT_PUBLIC_API_URL"] as const)
+        .filter((k) => !(env[k] ?? "").trim())
+        .map((k) => `${k} is not set in a Vercel ${vercelEnv} build (the app would fall back to production)`)
+    : [];
+
   const prodVars = (["NEXT_PUBLIC_SUPABASE_URL", "NEXT_PUBLIC_API_URL"] as const).filter((k) =>
     isProductionUrl(env[k]),
   );
-  if (prodVars.length === 0) return [];
+  if (prodVars.length === 0) return missing;
 
   if (vercelEnv) {
-    return prodVars.map((k) => `${k} points at production in a Vercel ${vercelEnv} build`);
+    return [...missing, ...prodVars.map((k) => `${k} points at production in a Vercel ${vercelEnv} build`)];
   }
   if (appEnv === "production") return [];
   return prodVars.map(
