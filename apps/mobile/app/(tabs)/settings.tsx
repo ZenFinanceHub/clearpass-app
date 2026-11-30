@@ -20,6 +20,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Alert } from '@/src/CrossPlatformAlert';
 import { supabase } from '@/src/supabase';
 import { logFunnelEvent } from '@/src/funnel';
+import { useAnalyticsConsent } from '@/src/analyticsConsent';
 import { getAccessToken } from '@/src/getAccessToken';
 import { useAccessibility } from '@/src/AccessibilityContext';
 import type { AccessibilitySettings } from '@/src/AccessibilityContext';
@@ -177,6 +178,7 @@ export default function SettingsScreen() {
   // Profile state
   const [username, setUsername]           = useState<string | null>(null);
   const [email, setEmail]                 = useState<string | null>(null);
+  const [analyticsConsent, setAnalyticsConsent] = useAnalyticsConsent();
   const [showEditModal, setShowEditModal] = useState(false);
   const [editName, setEditName]           = useState('');
   const [saving, setSaving]               = useState(false);
@@ -1078,6 +1080,24 @@ export default function SettingsScreen() {
       </Text>
 
       <View style={[styles.group, { backgroundColor: theme.cardColor }]}>
+        <View style={[styles.row, styles.rowBorder]} testID="settings-analytics-row">
+          <View style={styles.textWrap}>
+            <Text style={[styles.label, { fontSize: theme.fontSize(15), fontFamily: theme.fontFamily, color: theme.textColor }]}>{'Usage analytics'}</Text>
+            <Text style={[styles.description, { fontSize: theme.fontSize(12), fontFamily: theme.fontFamily, letterSpacing: theme.letterSpacing, lineHeight: theme.lineHeight(17), color: theme.subTextColor }]}>
+              {'Optional. Simple usage events help us improve ClearPass. Off unless you choose to allow them; the app works the same either way.'}
+            </Text>
+          </View>
+          <Switch
+            testID="settings-analytics-switch"
+            accessibilityLabel="Usage analytics"
+            value={analyticsConsent === 'granted'}
+            disabled={analyticsConsent === undefined}
+            onValueChange={(val) => { void setAnalyticsConsent(val ? 'granted' : 'denied'); showSavedToast(); }}
+            trackColor={{ false: '#E5E7EB', true: Colors.indigo }}
+            thumbColor={analyticsConsent === 'granted' ? '#FFFFFF' : '#9CA3AF'}
+            ios_backgroundColor={'#E5E7EB'}
+          />
+        </View>
         <TouchableOpacity style={[styles.row, styles.rowBorder]} onPress={() => router.push('/privacy-policy' as any)} activeOpacity={0.75}>
           <View style={styles.textWrap}>
             <Text style={[styles.label, { fontSize: theme.fontSize(15), fontFamily: theme.fontFamily, color: theme.textColor }]}>{'Privacy Policy'}</Text>

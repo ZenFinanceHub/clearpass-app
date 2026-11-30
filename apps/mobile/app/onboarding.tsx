@@ -13,6 +13,7 @@ import { useOnboardingTheme } from '@/src/design/useOnboardingTheme';
 import { Pip, PipMood } from '@/src/components/Pip';
 import { logFunnelEvent, type OnboardingStep } from '@/src/funnel';
 import { validateTestDateInput } from '@/src/testDateRules';
+import { getAnalyticsConsent } from '@/src/analyticsConsent';
 
 type Slide = {
   key: OnboardingStep;
@@ -53,7 +54,9 @@ const SLIDES: Slide[] = [
 async function finish(testDateIso: string | null) {
   await setOnboardingComplete();
   if (testDateIso) await savePendingTestDate(testDateIso);
-  router.replace('/auth/signup');
+  // Ask about optional analytics once, before sign-up, unless already decided.
+  const decided = await getAnalyticsConsent();
+  router.replace(decided ? '/auth/signup' : ('/analytics-consent' as never));
 }
 
 export default function OnboardingScreen() {
