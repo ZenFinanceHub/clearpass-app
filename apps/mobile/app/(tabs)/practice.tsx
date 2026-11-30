@@ -51,6 +51,7 @@ import { ReminderOffer, useReminderOffer } from '@/src/components/ReminderOffer'
 import { FREE_QUESTION_LIMIT, isPremium } from '@/src/subscription';
 import { afterAnswer, canStartSession } from '@/src/practiceFlow';
 import { explainAnswer } from '@clearpass/ai';
+import { getProxyUrl } from '@/src/proxyUrl';
 import { getAccessToken } from '@/src/getAccessToken';
 import { handleSessionExpired } from '@/src/handleSessionExpired';
 import { TOPIC_LABELS } from '@/src/tutorNudges';
@@ -813,6 +814,7 @@ export default function PracticeScreen() {
       selectedIndex,
       ANTHROPIC_API_KEY,
       accessToken,
+      getProxyUrl(),
     );
     if (result.status === 'unauthorized') {
       setAiSessionExpired(true);
