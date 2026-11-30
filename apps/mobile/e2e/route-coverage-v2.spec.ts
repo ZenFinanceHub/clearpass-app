@@ -1,4 +1,5 @@
-import { test, expect, type BrowserContext } from '@playwright/test';
+import { test, expect } from './support';
+import type { BrowserContext, Page } from '@playwright/test';
 import { MAPPED_ROUTES, V2_TAB_ORDER } from '../src/nav/routeMap';
 
 /**
@@ -34,7 +35,7 @@ async function localOnly(context: BrowserContext, blocked: string[]) {
   });
 }
 
-async function signIn(page: import('@playwright/test').Page) {
+async function signIn(page: Page) {
   await page.goto('/auth/signin');
   await page.getByTestId('email-input').fill(EMAIL!);
   await page.getByTestId('password-input').fill(PASSWORD!);
