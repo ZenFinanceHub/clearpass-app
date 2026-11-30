@@ -193,7 +193,7 @@ test.describe('paywall: a clear way back from every entry point', () => {
     await startPractice(page);
     expect(await answerUntilDone(page, 10)).toBe(1);
     await settle(page);
-    await page.getByTestId('practice-limit-reached').getByTestId('practice-limit-upgrade').click();
+    await page.getByTestId('practice-limit-reached').getByTestId('paywall-prompt-upgrade').click();
     await expect(page).toHaveURL(/\/paywall\?feature=practice/);
     if (!FLAG_OFF) await expect(page.getByTestId('paywall-headline')).toHaveText('Unlock unlimited practice');
     await closePaywall(page);

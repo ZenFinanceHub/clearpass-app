@@ -1164,7 +1164,8 @@ export default function PracticeScreen() {
           sessionTopic={sessionTopic}
           userAccuracyPct={sessionPct}
           limitNotice={limitReached ? (
-            <View style={styles.limitNotice}>
+            <View style={styles.limitNotice} testID="practice-limit-reached">
+              <Text style={{ fontSize: 17, fontWeight: '700', color: theme.textColor, textAlign: 'center' }}>{"That's today's 10 free questions"}</Text>
               {reminderOffer.visible && <ReminderOffer context="daily_limit" onDone={reminderOffer.hide} />}
               <PaywallPrompt
                 reason="daily_limit"
