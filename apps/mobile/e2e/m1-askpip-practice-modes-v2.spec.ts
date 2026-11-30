@@ -1,4 +1,5 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect } from './support';
+import type { Page } from '@playwright/test';
 import { FLAG_OFF, isLocalBase, seed, stubBackend, dismissCelebrations } from './support/stubBackend';
 
 /**
