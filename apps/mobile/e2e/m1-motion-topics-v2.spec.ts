@@ -1,4 +1,5 @@
-import { test, expect, type BrowserContext, type Page } from '@playwright/test';
+import { test, expect } from './support';
+import type { BrowserContext, Page } from '@playwright/test';
 
 /**
  * ClearPass 2.0 (ui_v2) M1: in-app Reduce Motion toggle and Topic revision.
