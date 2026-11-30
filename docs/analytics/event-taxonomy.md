@@ -37,7 +37,21 @@ Source of truth for names and props: `apps/mobile/src/analyticsEvents.ts`
 - Reading is done by the server with the service role (daily Slack stats,
   `apps/mobile/server/lib/funnelStats.js`) and by the read-only queries in
   `docs/sql/analytics/`.
-- Craig to confirm the privacy stance (programme action A6) before release.
+- Stance (owner decision, 2026-11-30): pseudonymous, account-linked funnel
+  analytics for product improvement only. No direct identifiers, question or
+  AI-conversation content, payment details, advertising identifiers,
+  fingerprinting, cross-site tracking or sharing of analytics for advertising,
+  and no device or location information beyond `platform`.
+
+## Enabling
+
+The 14 events added by P0-3 (everything except the 19 conversion-funnel
+events that already ship) are **off by default**. They fire only in a build
+with `EXPO_PUBLIC_ANALYTICS_EXTENDED=1`, which must not be set until the
+privacy requirements and release approval are complete. While off, they
+write nothing to the database and nothing to device storage (no once-only or
+daily-dedupe keys). `EXTENDED_EVENTS` in `apps/mobile/src/analyticsEvents.ts`
+is the list; a test fails if an event is in neither group.
 
 ## Genuine vs test (query time)
 

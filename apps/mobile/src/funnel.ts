@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { AppState, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from './supabase';
-import { markOnce, sanitiseProps, shouldLogAppOpened, type FunnelEvent } from './analyticsEvents';
+import { isEventEnabled, markOnce, sanitiseProps, shouldLogAppOpened, type FunnelEvent } from './analyticsEvents';
 
 export type { FunnelEvent, Feature, OnboardingStep, QuestionSource } from './analyticsEvents';
 
@@ -17,6 +17,10 @@ export type { FunnelEvent, Feature, OnboardingStep, QuestionSource } from './ana
  * small integers only; no personal data or content), see
  * docs/analytics/event-taxonomy.md.
  */
+
+// Extended (P0-3) events are off unless the build opts in. Expo inlines
+// EXPO_PUBLIC_* only for this exact static reference form.
+const EXTENDED_ENABLED = process.env.EXPO_PUBLIC_ANALYTICS_EXTENDED === '1';
 
 const ANON_ID_KEY = '@clearpass/anon_id';
 const ONCE_KEY = '@clearpass/funnel_once';
@@ -48,6 +52,7 @@ function getAnonId(): Promise<string> {
 type PropValue = string | number | boolean | null | undefined;
 
 export function logFunnelEvent(event: FunnelEvent, props: Record<string, PropValue> = {}): void {
+  if (!isEventEnabled(event, EXTENDED_ENABLED)) return;
   void (async () => {
     try {
       const [anonId, { data: { session } }] = await Promise.all([getAnonId(), supabase.auth.getSession()]);
@@ -74,6 +79,8 @@ function serialised(fn: () => Promise<void>): void {
 
 /** Logs `event` only the first time it happens on this install. */
 export function logFunnelEventOnce(event: FunnelEvent, props: Record<string, PropValue> = {}): void {
+  // Checked before any storage access: a disabled event leaves no device state.
+  if (!isEventEnabled(event, EXTENDED_ENABLED)) return;
   serialised(async () => {
     try {
       const { fire, next } = markOnce(await AsyncStorage.getItem(ONCE_KEY), event);
@@ -88,6 +95,7 @@ export function logFunnelEventOnce(event: FunnelEvent, props: Record<string, Pro
 
 /** `app_opened`, at most once per local calendar day per install. */
 export function logAppOpened(trigger: 'launch' | 'foreground'): void {
+  if (!isEventEnabled('app_opened', EXTENDED_ENABLED)) return;
   serialised(async () => {
     try {
       const { fire, day } = shouldLogAppOpened(await AsyncStorage.getItem(APP_OPENED_DAY_KEY), new Date());
@@ -105,6 +113,7 @@ export function logAppOpened(trigger: 'launch' | 'foreground'): void {
  *  learners who leave the app running in the background. */
 export function useAppOpenedLogging(): void {
   useEffect(() => {
+    if (!isEventEnabled('app_opened', EXTENDED_ENABLED)) return;
     logAppOpened('launch');
     const sub = AppState.addEventListener('change', state => {
       if (state === 'active') logAppOpened('foreground');

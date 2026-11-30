@@ -3,6 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert';
 import {
   sanitiseProps,
+  EXTENDED_EVENTS,
+  isEventEnabled,
   EVENT_PROPS,
   FEATURES,
   MAX_STRING_LENGTH,
@@ -166,4 +168,20 @@ test('hitting the limit mid-session completes the session without a results view
   assert.deepEqual(practicePhaseEvents('loading', 'dailyLimit', ctx({ dailyCount: 10 })), {});
   // An empty session jumps loading -> results: not a completed session.
   assert.deepEqual(practicePhaseEvents('loading', 'results', ctx()), {});
+});
+
+test('extended events are off by default; the 19 existing funnel events are not gated', () => {
+  const legacy = [
+    'taster_started', 'taster_completed', 'onboarding_completed', 'daily_limit_hit', 'paywall_prompt_viewed',
+    'paywall_prompt_tapped', 'paywall_viewed', 'plan_selected', 'purchase_started', 'purchase_succeeded',
+    'purchase_cancelled', 'purchase_failed', 'free_mock_started', 'free_mock_completed', 'iap_unavailable',
+    'reminder_offer_viewed', 'reminder_enabled', 'reminder_declined', 'reminder_os_denied',
+  ];
+  for (const e of legacy) assert.equal(isEventEnabled(e, false), true, e);
+  for (const e of EXTENDED_EVENTS) {
+    assert.equal(isEventEnabled(e, false), false, e);
+    assert.equal(isEventEnabled(e, true), true, e);
+  }
+  // Every event is either legacy or extended, so none is accidentally ungated.
+  assert.deepEqual([...Object.keys(EVENT_PROPS)].sort(), [...legacy, ...EXTENDED_EVENTS].sort());
 });

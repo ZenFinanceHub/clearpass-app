@@ -154,6 +154,35 @@ export const EVENT_PROPS: Record<FunnelEvent, Record<string, PropSpec>> = {
   daily_plan_item_started: { item: e(...FEATURES) },
 };
 
+/**
+ * Events added by P0-3. They stay OFF unless the build sets
+ * EXPO_PUBLIC_ANALYTICS_EXTENDED=1, which is a deliberate step taken only
+ * after the privacy requirements and release approval are complete (see
+ * docs/analytics/event-taxonomy.md, "Enabling"). The 19 conversion-funnel events that
+ * already ship are not gated, so the daily stats keep working unchanged.
+ */
+export const EXTENDED_EVENTS: readonly FunnelEvent[] = [
+  'signup_started',
+  'signup_completed',
+  'onboarding_started',
+  'onboarding_step_viewed',
+  'first_question_answered',
+  'first_session_completed',
+  'practice_results_viewed',
+  'feature_used',
+  'app_opened',
+  'instructor_invite_sent',
+  'referral_shared',
+  'instructor_link_accepted',
+  'daily_plan_viewed',
+  'daily_plan_item_started',
+];
+
+/** False for an extended event while the extended flag is off. */
+export function isEventEnabled(event: FunnelEvent, extendedEnabled: boolean): boolean {
+  return extendedEnabled || !EXTENDED_EVENTS.includes(event);
+}
+
 export type SafeProps = Record<string, string | number | boolean>;
 
 function valueOk(spec: PropSpec, v: unknown): boolean {
