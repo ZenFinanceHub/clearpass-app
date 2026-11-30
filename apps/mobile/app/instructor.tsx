@@ -28,6 +28,7 @@ import {
 } from '@clearpass/core';
 import { TOPIC_SHORT_LABELS, topicMasteryRows } from '@/src/topicLabels';
 import { learnerReadiness } from '@/src/readinessData';
+import { AWAITING_SYNC_TEXT, readinessAvailability } from '@/src/readinessAvailability';
 import { readinessCopy, pick } from '@/src/readinessCopy';
 import { uiV2 } from '@/src/uiFlags';
 import { useTheme } from '@/src/theme';
@@ -217,7 +218,8 @@ function LearnerCard({ data, onPress }: { data: LearnerEntry; onPress: () => voi
   const sharingOff = rel.status === 'consent_withdrawn';
   // Same figure the pupil sees on Home and Progress (UX-R round 2, Task 2).
   const readiness = progress ? learnerReadiness(progress).value : 0;
-  const color     = probColor(readiness);
+  const awaitingSync = !!progress && readinessAvailability(progress) === 'awaiting-sync'; // D28
+  const color     = awaitingSync ? theme.subTextColor : probColor(readiness);
   const streak    = progress?.studyStreakDays ?? 0;
   const totalQ    = progress?.totalQuestionsAnswered ?? 0;
   const best      = progress ? bestMock(progress.mockTestHistory) : null;
@@ -236,7 +238,7 @@ function LearnerCard({ data, onPress }: { data: LearnerEntry; onPress: () => voi
         </View>
         <View style={styles.learnerMeta}>
           <Text style={[styles.learnerName, { color: theme.textColor }]} numberOfLines={1}>{name}</Text>
-          <Text style={[styles.learnerSub,  { color: theme.subTextColor }]}>{lastActive}</Text>
+          <Text style={[styles.learnerSub,  { color: theme.subTextColor }]}>{awaitingSync && !sharingOff ? AWAITING_SYNC_TEXT : lastActive}</Text>
         </View>
         {sharingOff ? (
           <View style={[styles.probBadge, { borderColor: theme.subTextColor }]}>
@@ -244,7 +246,7 @@ function LearnerCard({ data, onPress }: { data: LearnerEntry; onPress: () => voi
           </View>
         ) : (
           <View style={[styles.probBadge, { borderColor: color }]}>
-            <Text style={[styles.probBadgeText, { color }]} testID="instructor-card-readiness">{readiness}{'%'}</Text>
+            <Text style={[styles.probBadgeText, { color }]} testID="instructor-card-readiness" accessibilityLabel={awaitingSync ? AWAITING_SYNC_TEXT : undefined}>{awaitingSync ? '…' : `${readiness}%`}</Text>
           </View>
         )}
       </View>
@@ -300,7 +302,8 @@ function LearnerDetailView({
   const sharingOff = rel.status === 'consent_withdrawn';
   // Same figure the pupil sees on Home and Progress (UX-R round 2, Task 2).
   const readiness = progress ? learnerReadiness(progress).value : 0;
-  const color     = probColor(readiness);
+  const awaitingSync = !!progress && readinessAvailability(progress) === 'awaiting-sync'; // D28
+  const color     = awaitingSync ? theme.subTextColor : probColor(readiness);
   const streak    = progress?.studyStreakDays ?? 0;
   const totalQ    = progress?.totalQuestionsAnswered ?? 0;
   const mocks     = progress?.mockTestHistory ?? [];
@@ -344,10 +347,16 @@ function LearnerDetailView({
           <View style={[styles.probCard, { backgroundColor: theme.cardColor }]}>
             <Text style={styles.probCardLabel}>{pick(readinessCopy.progress.cardTitle, uiV2)}</Text>
             <View style={[styles.probCircle, { borderColor: color }]}>
-              <Text style={[styles.probCircleValue, { color }]} testID="pupil-detail-readiness">{readiness}{'%'}</Text>
-              <Text style={[styles.probCircleSub, { color: theme.subTextColor }]}>
-                {readiness >= 80 ? 'Test Ready' : readiness >= 50 ? 'Getting There' : 'Needs Work'}
-              </Text>
+              {awaitingSync ? (
+                <Text style={[styles.probCircleSub, { color: theme.subTextColor, textAlign: 'center', paddingHorizontal: 8 }]} testID="pupil-detail-readiness">{AWAITING_SYNC_TEXT}</Text>
+              ) : (
+                <>
+                  <Text style={[styles.probCircleValue, { color }]} testID="pupil-detail-readiness">{readiness}{'%'}</Text>
+                  <Text style={[styles.probCircleSub, { color: theme.subTextColor }]}>
+                    {readiness >= 80 ? 'Test Ready' : readiness >= 50 ? 'Getting There' : 'Needs Work'}
+                  </Text>
+                </>
+              )}
             </View>
           </View>
 
