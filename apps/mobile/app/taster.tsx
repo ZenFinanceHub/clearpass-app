@@ -11,7 +11,7 @@ import { Pip } from '@/src/components/Pip';
 import { Question, TopicCategory } from '@clearpass/core';
 import { allQuestions, questionsByTopic } from '@clearpass/content';
 import * as Haptics from 'expo-haptics';
-import { logFunnelEvent } from '@/src/funnel';
+import { logFunnelEvent, logFunnelEventOnce } from '@/src/funnel';
 import { setOnboardingComplete } from '@/src/storage';
 
 const TASTER_COUNT = 5;
@@ -63,6 +63,7 @@ export default function TasterScreen() {
 
   function handleSelect(optionIndex: number) {
     if (answered) return;
+    logFunnelEventOnce('first_question_answered', { source: 'taster' });
     setSelected(optionIndex);
     const next = [...answers];
     next[index] = optionIndex;
