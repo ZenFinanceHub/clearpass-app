@@ -20,6 +20,8 @@ export const getAnalyticsConsent = store.get;
 export const hasAnalyticsConsent = store.has;
 export const setAnalyticsConsent = store.set;
 export const onAnalyticsConsentChange = store.subscribe;
+export const wasAnalyticsPrompted = store.wasPrompted;
+export const markAnalyticsPrompted = store.markPrompted;
 
 /** For screens. `undefined` while loading. */
 export function useAnalyticsConsent(): [AnalyticsConsent | null | undefined, (c: AnalyticsConsent) => Promise<void>] {

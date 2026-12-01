@@ -115,4 +115,60 @@ test.describe('Analytics consent', () => {
       expect(funnelPosts(network).length).toBe(before);
     });
   });
+
+  test.describe('one-time prompt for existing users', () => {
+    const PROMPTED = '@clearpass/analytics_prompted';
+    test.beforeEach(async ({ page, network }) => {
+      await seedLearner(page, { analyticsPrompted: false });
+      await signInAs(page, network);
+    });
+
+    test('shown once, neutral, two equal choices; "Decide later" leaves analytics off and does not return', async ({ page, network }) => {
+      await page.goto('/(tabs)/home');
+      const prompt = page.getByTestId('analytics-prompt');
+      await expect(prompt).toBeVisible();
+      const a = await page.getByTestId('analytics-prompt-allow').boundingBox();
+      const d = await page.getByTestId('analytics-prompt-deny').boundingBox();
+      expect(Math.round(a!.width)).toBe(Math.round(d!.width));
+      expect(Math.round(a!.height)).toBe(Math.round(d!.height));
+      expect(await stored(page, CONSENT)).toBeNull();
+      await page.getByTestId('analytics-prompt-later').click();
+      await expect(prompt).toBeHidden();
+      expect(await stored(page, CONSENT)).toBeNull();
+      for (const k of [ANON, ONCE, DAY]) expect(await stored(page, k)).toBeNull();
+      expect(await stored(page, PROMPTED)).toBe('1');
+      await page.goto('/paywall');
+      await page.waitForLoadState('networkidle');
+      expect(funnelPosts(network)).toHaveLength(0);
+      await page.goto('/(tabs)/home');
+      await page.waitForLoadState('networkidle');
+      await expect(page.getByTestId('analytics-prompt')).toHaveCount(0);
+    });
+
+    test('"No thanks" records the refusal; no events', async ({ page, network }) => {
+      await page.goto('/(tabs)/home');
+      await page.getByTestId('analytics-prompt-deny').click();
+      await expect.poll(() => stored(page, CONSENT)).toBe('denied');
+      await page.goto('/paywall');
+      await page.waitForLoadState('networkidle');
+      expect(funnelPosts(network)).toHaveLength(0);
+    });
+
+    test('"Allow" starts events afterwards only', async ({ page, network }) => {
+      await page.goto('/(tabs)/home');
+      expect(funnelPosts(network)).toHaveLength(0);
+      await page.getByTestId('analytics-prompt-allow').click();
+      await expect.poll(() => stored(page, CONSENT)).toBe('granted');
+      await page.goto('/paywall');
+      await page.waitForLoadState('networkidle');
+      await expect.poll(() => funnelPosts(network).length).toBeGreaterThan(0);
+    });
+
+    test('not shown to someone who already chose', async ({ page }) => {
+      await page.addInitScript((k) => { try { localStorage.setItem(k, 'denied'); } catch {} }, CONSENT);
+      await page.goto('/(tabs)/home');
+      await page.waitForLoadState('networkidle');
+      await expect(page.getByTestId('analytics-prompt')).toHaveCount(0);
+    });
+  });
 });

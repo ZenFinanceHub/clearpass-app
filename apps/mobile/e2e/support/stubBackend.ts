@@ -89,6 +89,8 @@ export async function seed(
   await seedLocalStorage(page, {
     [SUPABASE_AUTH_STORAGE_KEY]: JSON.stringify(session),
     '@clearpass/hasSeenOnboarding': 'true',
+    // The one-time analytics prompt is out of the way unless a spec asks for it (opts.extra can override).
+    '@clearpass/analytics_prompted': '1',
     '@clearpass/user_progress': JSON.stringify({ ...PROGRESS, ...(opts.progress ?? {}) }),
     ...(opts.extra ?? {}),
   });

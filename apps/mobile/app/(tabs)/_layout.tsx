@@ -9,6 +9,7 @@ import { mockTestExitGuard } from '@/src/mockTestExitGuard';
 import { hazardExitGuard } from '@/src/hazardExitGuard';
 import { uiV2 } from '@/src/uiFlags';
 import { SIDE_NAV_BREAKPOINT, SideNavV2, TabBarV2, type TabKey } from '@/src/ui';
+import { AnalyticsConsentPrompt } from '@/src/components/AnalyticsConsentPrompt';
 import { ROUTE_TAB, TAB_ROUTE, V2_HEADER_TITLE, tabForRoute } from '@/src/nav/routeMap';
 
 type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
@@ -61,7 +62,12 @@ const exitGuardListeners = ({ route }: { route: { key: string; name: string } })
 // (hazard.tsx, roadsigns.tsx, etc.) from a single check, so it isn't
 // duplicated here.
 export default function TabLayout() {
-  return uiV2 ? <TabLayoutV2 /> : <TabLayoutV1 />;
+  return (
+    <>
+      {uiV2 ? <TabLayoutV2 /> : <TabLayoutV1 />}
+      <AnalyticsConsentPrompt />
+    </>
+  );
 }
 
 function TabLayoutV1() {
