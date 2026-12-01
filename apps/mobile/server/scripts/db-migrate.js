@@ -21,7 +21,8 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { runSupabaseCli } = require('./lib/runSupabaseCli');
-const { runPsqlQuery } = require('./lib/runPsql');
+const { reloadSchemaCache } = require('./lib/runPsql');
+const { gatedPending } = require('./lib/migrationGuard');
 
 const MOBILE_DIR = path.join(__dirname, '..', '..'); // apps/mobile
 const BACKUP_DIR = path.join(os.homedir(), 'clearpass-backups');
@@ -87,7 +88,7 @@ function pushMigrations() {
 
 function reloadPostgrestSchema() {
   console.log('[db:migrate] reloading PostgREST schema cache...');
-  runPsqlQuery(`notify pgrst, 'reload schema'`);
+  reloadSchemaCache();
 }
 
 function runSmokeTest() {
@@ -100,7 +101,24 @@ function runSmokeTest() {
   return result.status === 0;
 }
 
+// Refuses (before any backup or push) if `db push` would apply an owner-gated
+// migration, e.g. the D1 hotfix that was applied by hand. See lib/migrationGuard.js.
+function assertNoOwnerGatedPending() {
+  const listed = runSupabaseCli(['migration', 'list'], { workdir: MOBILE_DIR });
+  if (listed.status !== 0) {
+    console.error(`[db:migrate] could not list migrations; refusing to push:\n${listed.stderr}`);
+    process.exit(1);
+  }
+  const held = gatedPending(listed.stdout);
+  if (held.length) {
+    console.error(`[db:migrate] REFUSING: these owner-gated migrations are not in the remote history and db push would apply them: ${held.join(', ')}.\n` +
+      'They are applied through reviewed owner batches (or already applied by hand). Do not push them; ask the owner to reconcile the history first.');
+    process.exit(1);
+  }
+}
+
 function main() {
+  assertNoOwnerGatedPending();
   backupDatabase();
   const pushOutput = pushMigrations();
   reloadPostgrestSchema();
