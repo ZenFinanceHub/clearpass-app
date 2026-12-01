@@ -22,6 +22,20 @@ export function hasSeenOnboardingFrom(entries: ReadonlyArray<readonly [string, s
 
 export type WelcomeAction = 'home' | 'landing' | 'signin' | 'show';
 
+/**
+ * Where a NEW learner goes once their account exists. Personalisation (test date,
+ * reminders) is optional and is offered from Home afterwards, so by default the
+ * learner lands straight on Home. The one exception: a learner who just linked an
+ * instructor code still gets the "pending instructor" notice, which lives on the
+ * test-date screen.
+ */
+export function learnerPostSignupRoute(pendingInstructorLinked: boolean):
+  { pathname: '/(tabs)/home' | '/auth/testdate'; params?: { pendingInstructor: '1' } } {
+  return pendingInstructorLinked
+    ? { pathname: '/auth/testdate', params: { pendingInstructor: '1' } }
+    : { pathname: '/(tabs)/home' };
+}
+
 /** What the welcome screen (app/index.tsx) does once auth state is known. */
 export function resolveWelcomeAction(p: { isWeb: boolean; hasSession: boolean; hasSeenOnboarding: boolean }): WelcomeAction {
   if (p.hasSession) return 'home';

@@ -12,6 +12,7 @@ import { supabase } from '@/src/supabase';
 import { useOnboardingTheme, type OnboardingTheme } from '@/src/design/useOnboardingTheme';
 import { generateInstructorCode, generateReferralCode } from '@/src/accountCodes';
 import { logFunnelEvent } from '@/src/funnel';
+import { learnerPostSignupRoute } from '@/src/onboardingState';
 
 const PENDING_USERNAME_KEY = '@clearpass/pending_username';
 const REFERRAL_CODE_KEY    = 'referral_code';
@@ -106,10 +107,7 @@ export default function ChooseAccountTypeScreen() {
       if (accountType === 'instructor') {
         router.replace('/instructor');
       } else {
-        router.replace({
-          pathname: '/auth/testdate',
-          params: pendingInstructorLinked ? { pendingInstructor: '1' } : {},
-        } as any);
+        router.replace(learnerPostSignupRoute(pendingInstructorLinked) as any);
       }
     } catch {
       setError('An unexpected error occurred.');
