@@ -183,6 +183,53 @@ export function isEventEnabled(event: FunnelEvent, extendedEnabled: boolean): bo
   return extendedEnabled || !EXTENDED_EVENTS.includes(event);
 }
 
+// ── Consent (UK GDPR / PECR) ────────────────────────────────────────────────
+//
+// Every event the CLIENT writes to funnel_events is optional product
+// analytics: it is linked to a device identifier (anon_id) and/or the account,
+// and nothing the app does depends on it. All 33 (the 19 original and the 14
+// extended) therefore need an affirmative opt-in. There is no essential
+// client-side event: purchases, entitlements and billing are recorded
+// server-side from the store/Stripe webhooks, and crash/operational
+// monitoring is separate from this log.
+//
+// Not gated here, by design: rows the SERVER writes with the service role
+// (the RevenueCat marker events below). They are billing/operational records
+// tied to the account, carry no device identifier (anon_id is
+// `revenuecat:<event id>`), and are covered by the contract with the
+// subscriber, not by analytics consent.
+export const SERVER_MARKER_EVENTS = ['iap_sandbox_purchase', 'iap_trial_started', 'iap_trial_converted', 'iap_trial_cancelled'] as const;
+
+export type AnalyticsConsent = 'granted' | 'denied';
+
+/** Only the exact stored words count; anything else is "not decided" (= off). */
+export function parseConsent(raw: string | null | undefined): AnalyticsConsent | null {
+  return raw === 'granted' || raw === 'denied' ? raw : null;
+}
+
+/** True only after an affirmative choice, and then subject to the extended flag. */
+export function mayCollect(event: FunnelEvent, extendedEnabled: boolean, consent: AnalyticsConsent | null): boolean {
+  return consent === 'granted' && isEventEnabled(event, extendedEnabled);
+}
+
+/** AsyncStorage keys that exist only to support analytics; created only after consent, removed on withdrawal. */
+export const ANALYTICS_STORAGE_KEYS = ['@clearpass/anon_id', '@clearpass/funnel_once', '@clearpass/app_opened_day'] as const;
+
+/** The consent record itself (a strictly-necessary record of the user's choice, not an analytics identifier). */
+export const CONSENT_STORAGE_KEY = '@clearpass/analytics_consent';
+
+/** Remembers that the one-time prompt for existing users has been shown (not an analytics identifier). */
+export const PROMPTED_STORAGE_KEY = '@clearpass/analytics_prompted';
+
+/**
+ * The one-time prompt for people who already finished onboarding before the
+ * consent step existed: only while nothing has been decided and we have not
+ * asked yet. Dismissing it leaves analytics OFF and it is not shown again.
+ */
+export function shouldPromptExistingUser(consent: AnalyticsConsent | null | undefined, prompted: boolean | undefined): boolean {
+  return consent === null && prompted === false;
+}
+
 export type SafeProps = Record<string, string | number | boolean>;
 
 function valueOk(spec: PropSpec, v: unknown): boolean {

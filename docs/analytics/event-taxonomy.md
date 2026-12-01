@@ -53,6 +53,26 @@ write nothing to the database and nothing to device storage (no once-only or
 daily-dedupe keys). `EXTENDED_EVENTS` in `apps/mobile/src/analyticsEvents.ts`
 is the list; a test fails if an event is in neither group.
 
+## Consent
+
+Every event the app writes (the 19 original and the 14 extended) is optional
+product analytics and needs an affirmative opt-in: nothing is recorded, and no
+device identifier or once-only/daily key is stored, until the learner chooses
+"Allow usage analytics" at onboarding or in Settings. Refusing or withdrawing
+stops collection and removes the identifier from the device; the app works the
+same either way. The extended flag above is an additional control on top of
+consent. Server-written billing markers (`iap_sandbox_purchase`,
+`iap_trial_*`) are operational records, not client analytics, and are not gated.
+Counts therefore cover consenting learners only. Rules and tests:
+`apps/mobile/src/analyticsEvents.ts` (`mayCollect`), `analyticsConsentCore.ts`.
+
+## Retention and deletion
+
+`POST /api/cron/purge-analytics` deletes rows older than 14 months (not
+scheduled until approved). `POST /api/delete-account` removes the account's
+rows and the pre-sign-up rows from the devices the account has used,
+identified from the database, never from the request.
+
 ## Genuine vs test (query time)
 
 Nothing is filtered on the device. Every query decides who counts:

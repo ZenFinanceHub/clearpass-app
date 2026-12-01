@@ -49,6 +49,9 @@ const {
 } = require('./lib/instructorVerification');
 const { grantInstructorProForUser } = require('./lib/grantInstructorPro');
 const { deleteInstructorDocuments } = require('./lib/instructorDocuments');
+const { assertRecipientAllowed } = require('./lib/emailRecipientGuard');
+const { deleteAnalyticsForUser } = require('./lib/accountAnalyticsDeletion');
+const { purgeOldFunnelEvents } = require('./lib/analyticsRetention');
 const { isE2EUser } = require('./lib/e2e');
 const lifecycleEmails = require('./lib/lifecycleEmails');
 const { selectInChunks } = require('./lib/selectInChunks');
@@ -2262,6 +2265,8 @@ app.get('/api/instructor/payout-proof', async (req, res) => {
 async function sendEmail({ to, subject, html, text, from: fromOverride, replyTo, headers }) {
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey) throw new Error('RESEND_API_KEY not set');
+  // Non-production servers may only email an explicit allow-list (no-op in production).
+  assertRecipientAllowed(to);
   const from = fromOverride || process.env.RESEND_FROM_EMAIL || 'onboarding@resend.dev';
   const payload = { from, to: [to], subject, html };
   if (text) payload.text = text;
@@ -2380,6 +2385,15 @@ app.post('/api/delete-account', async (req, res) => {
 
   const id = user.id;
   try {
+    // Product-analytics rows first: pre-sign-up rows are found through the
+    // rows tied to this account, which the auth-user cascade would remove.
+    // Fail closed so a retry still has the link.
+    const analytics = await deleteAnalyticsForUser(supabaseAdmin, id);
+    if (!analytics.ok) {
+      console.error('[delete-account] analytics cleanup failed for', id, analytics.error && (analytics.error.message || analytics.error));
+      return res.status(500).json({ error: 'Could not delete usage data. Please try again.' });
+    }
+
     // instructor-documents storage objects are NOT covered by any table's
     // ON DELETE CASCADE — deleting profiles/instructor_payout_proofs below
     // removes the database row, but leaves the actual uploaded file
@@ -3026,6 +3040,28 @@ app.post('/api/email/unsubscribe', express.urlencoded({ extended: false }), asyn
       title: 'Something went wrong',
       body: 'Please try again, or email <a href="mailto:privacy@getclearpass.co.uk">privacy@getclearpass.co.uk</a> and we’ll take you off our list.',
     }));
+  }
+});
+
+// ── Cron: purge old product-analytics rows ──────────────────────────────────
+// POST /api/cron/purge-analytics
+// Deletes funnel_events older than 14 months (lib/analyticsRetention.js).
+// NOT scheduled: creating the cron-job.org entry is a separate owner-approved
+// step. Fail-closed cron auth like every /api/cron route.
+
+app.post('/api/cron/purge-analytics', async (req, res) => {
+  if (!requireCronAuth(req, res)) return;
+  try {
+    const result = await purgeOldFunnelEvents(getSupabaseAdmin());
+    if (!result.ok) {
+      console.error('[purge-analytics] failed after', result.deleted, 'rows:', result.error && (result.error.message || result.error));
+      return res.status(500).json({ error: 'purge failed', deleted: result.deleted });
+    }
+    console.log('[purge-analytics] deleted', result.deleted, 'rows older than', result.cutoff, result.more ? '(more remain)' : '');
+    res.json({ success: true, deleted: result.deleted, more: result.more });
+  } catch (err) {
+    console.error('[purge-analytics]', err);
+    res.status(500).json({ error: 'purge failed' });
   }
 });
 

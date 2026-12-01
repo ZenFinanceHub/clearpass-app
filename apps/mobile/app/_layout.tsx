@@ -427,6 +427,7 @@ function RootLayout() {
           <Stack screenOptions={{ title: 'ClearPass' }}>
             <Stack.Screen name="index" options={{ headerShown: false }} />
             <Stack.Screen name="onboarding" options={{ headerShown: false }} />
+            <Stack.Screen name="analytics-consent" options={{ headerShown: false, gestureEnabled: false }} />
             <Stack.Screen name="landing" options={{ headerShown: false }} />
             <Stack.Screen name="paywall" options={{ headerShown: false }} />
             <Stack.Screen name="payment-success" options={{ headerShown: false }} />
