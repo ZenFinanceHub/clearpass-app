@@ -92,25 +92,18 @@ export default function OnboardingScreen() {
       </View>
 
       <View style={[styles.actions, { paddingBottom: 48 + insets.bottom }]}>
-        {/* Value before the account wall: the 5-question taster is the
-            primary action, signing up the secondary one. */}
+        {/* One welcome screen, two actions. Signed-in users never see it (they go
+            straight to Home above); personalisation comes after sign-up, from Home. */}
         <TouchableOpacity
           style={styles.primaryButton}
-          onPress={() => router.push('/taster' as never)}
-          activeOpacity={0.85}
-        >
-          <Text style={styles.primaryButtonText}>{'Try 5 questions free'}</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.tryButton}
           onPress={() => void handleGetStarted()}
           activeOpacity={0.85}
+          accessibilityRole="button"
         >
-          <Text style={styles.tryButtonText}>{'Create a free account'}</Text>
+          <Text style={styles.primaryButtonText}>{'Get Started'}</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity onPress={() => void handleSignIn()} activeOpacity={0.75}>
+        <TouchableOpacity onPress={() => void handleSignIn()} activeOpacity={0.75} accessibilityRole="button">
           <Text style={styles.signInLink}>{'Sign In'}</Text>
         </TouchableOpacity>
       </View>
@@ -191,18 +184,6 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '700',
     letterSpacing: 0.5,
-  },
-  tryButton: {
-    borderRadius: 14,
-    paddingVertical: 14,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#3D3D52',
-  },
-  tryButtonText: {
-    color: '#A78BFA',
-    fontSize: 14,
-    fontWeight: '600',
   },
   signInLink: {
     color: '#6B7280',

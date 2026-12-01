@@ -8,6 +8,7 @@ import {
   ONBOARDING_READ_KEYS,
   hasSeenOnboardingFrom,
   resolveWelcomeAction,
+  learnerPostSignupRoute,
 } from '../../src/onboardingState.ts';
 
 const require = createRequire(import.meta.url);
@@ -66,4 +67,19 @@ test('welcome screen (app/index): session -> home; web without session -> landin
 test('welcome screen (app/index), native, no session: seen -> sign in, unseen -> show welcome', () => {
   assert.equal(resolveWelcomeAction({ isWeb: false, hasSession: false, hasSeenOnboarding: true }), 'signin');
   assert.equal(resolveWelcomeAction({ isWeb: false, hasSession: false, hasSeenOnboarding: false }), 'show');
+});
+
+test('new learners land on Home; personalisation is offered later (D: simplified onboarding)', () => {
+  assert.deepStrictEqual(learnerPostSignupRoute(false), { pathname: '/(tabs)/home' });
+});
+
+test('a learner who just linked an instructor code still sees the pending-instructor notice', () => {
+  assert.deepStrictEqual(learnerPostSignupRoute(true), { pathname: '/auth/testdate', params: { pendingInstructor: '1' } });
+});
+
+test('welcome decision: a session always means Home; web means landing; native shows the screen once', () => {
+  assert.strictEqual(resolveWelcomeAction({ isWeb: false, hasSession: true, hasSeenOnboarding: false }), 'home');
+  assert.strictEqual(resolveWelcomeAction({ isWeb: true, hasSession: false, hasSeenOnboarding: false }), 'landing');
+  assert.strictEqual(resolveWelcomeAction({ isWeb: false, hasSession: false, hasSeenOnboarding: false }), 'show');
+  assert.strictEqual(resolveWelcomeAction({ isWeb: false, hasSession: false, hasSeenOnboarding: true }), 'signin');
 });

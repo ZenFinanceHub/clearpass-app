@@ -21,6 +21,7 @@ import { resolvePostAuthRoute } from '@/src/postAuthRouting';
 import { Colors } from '@/src/constants/theme';
 import PasswordInput from '@/src/components/PasswordInput';
 import { logFunnelEvent } from '@/src/funnel';
+import { learnerPostSignupRoute } from '@/src/onboardingState';
 // Plain CommonJS, shared with proxy.js and with
 // server/scripts/test-instructor-fixes.js — see that file's own header for
 // why this isn't inlined here anymore.
@@ -156,10 +157,7 @@ export default function SignUpScreen() {
 
       await new Promise<void>((res) => setTimeout(res, 400));
       if (code) {
-        router.replace({
-          pathname: '/auth/testdate',
-          params: pendingInstructorLinked ? { pendingInstructor: '1' } : {},
-        } as any);
+        router.replace(learnerPostSignupRoute(pendingInstructorLinked) as any);
       } else {
         router.replace('/auth/choose-account-type');
       }
