@@ -1,19 +1,26 @@
 'use strict';
 
-// Reads ~/.config/clearpass/db.env at runtime and assembles the Supabase
-// session-pooler connection URL. Deliberately NOT dotenv.config() (which
-// would merge into process.env and leak into every child process this
-// script's process later spawns, including the smoke test — see
-// CLAUDE.md's "smoke test must never use the database connection" rule) —
-// parsed by hand instead, and never written anywhere else.
+// Loads ~/.config/clearpass/db.env and hands out what a database child
+// process needs WITHOUT ever exposing the password as a string to callers.
 //
-// Session pooler (port 5432) only, never the transaction pooler (6543) —
-// db push/dump need a session-scoped connection; the transaction pooler
-// multiplexes per-statement and breaks migrations that span statements.
+// SEC-TOOL-1: the password used to be put into a connection URL on the
+// command line of `psql` / `supabase`, which any local user can read from
+// /proc/<pid>/cmdline. Now:
+//   - the password reaches a child ONLY through its environment (PGPASSWORD),
+//   - the child environment is a strict allowlist (nothing else is inherited),
+//   - argv carries no password, no host, no user and no URL (see cliDbUrl),
+//   - this module exports no password and no password-bearing URL.
 //
-// Nothing in this module is safe to console.log, return to a caller that
-// might log it, or write to a file. Only lib/runSupabaseCli.js and
-// lib/runPsql.js should ever import it.
+// It is still parsed by hand, never via dotenv.config(): nothing here may land
+// in the parent's process.env, or the smoke test child would inherit it.
+//
+// Session pooler (5432) only: db push/dump need a session-scoped connection.
+//
+// Fail closed: the file is judged on the OPENED descriptor (fstat), so it
+// cannot be swapped between check and read. Wrong owner, mode other than
+// exactly 0600, symlink, hard link, non-regular file, odd size or an
+// unexpected connection shape => refuse, with a message that never contains
+// any value from the file.
 
 const fs = require('fs');
 const os = require('os');
@@ -21,8 +28,21 @@ const path = require('path');
 
 const DB_ENV_PATH = path.join(os.homedir(), '.config', 'clearpass', 'db.env');
 
-function parseEnvFile(filePath) {
-  const raw = fs.readFileSync(filePath, 'utf8');
+// Environment a child may inherit from the parent. Everything else is dropped
+// (cloud tokens, SUPABASE_ACCESS_TOKEN, service keys, proxies, ...).
+const CHILD_ENV_ALLOW = {
+  psql: ['PATH', 'LANG', 'LC_ALL', 'TMPDIR'],
+  // db dump runs pg_dump in a container, so the CLI needs HOME and DOCKER_HOST.
+  supabase: ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'DOCKER_HOST'],
+};
+
+const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+
+function fail(msg) {
+  throw new Error(`[db-creds] ${msg}`);
+}
+
+function parseEnvText(raw) {
   const vars = {};
   for (const line of raw.split('\n')) {
     const trimmed = line.trim();
@@ -34,36 +54,113 @@ function parseEnvFile(filePath) {
   return vars;
 }
 
-// Returns { url, password } — url has the password already substituted and
-// percent-encoded; password is the raw value, kept only so callers can
-// scrub it out of subprocess output before printing anything.
-function loadDbCredentials() {
-  if (!fs.existsSync(DB_ENV_PATH)) {
-    throw new Error(`${DB_ENV_PATH} not found. Create it (chmod 600) with SUPABASE_DB_PASSWORD and SUPABASE_DB_URL_TEMPLATE — see CLAUDE.md.`);
+function readFileSafely(file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  } catch {
+    fail(`${file} is missing or cannot be opened (symlinks are refused). See CLAUDE.md.`);
   }
-  const vars = parseEnvFile(DB_ENV_PATH);
-
-  const password = vars.SUPABASE_DB_PASSWORD;
-  const template = vars.SUPABASE_DB_URL_TEMPLATE;
-
-  if (!password) {
-    throw new Error(`SUPABASE_DB_PASSWORD is empty in ${DB_ENV_PATH}.`);
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) fail(`${file} is not a regular file.`);
+    if (typeof process.getuid === 'function' && st.uid !== process.getuid()) fail(`${file} is not owned by the current user.`);
+    if ((st.mode & 0o777) !== 0o600) fail(`${file} must have mode exactly 600.`);
+    if (st.nlink !== 1) fail(`${file} has more than one hard link.`);
+    if (st.size === 0 || st.size > 4096) fail(`${file} has an unexpected size.`);
+    return fs.readFileSync(fd, 'utf8');
+  } finally {
+    fs.closeSync(fd);
   }
-  if (!template) {
-    throw new Error(`SUPABASE_DB_URL_TEMPLATE is empty in ${DB_ENV_PATH}.`);
-  }
-  if (!template.includes('[YOUR-PASSWORD]')) {
-    throw new Error('SUPABASE_DB_URL_TEMPLATE has no [YOUR-PASSWORD] placeholder to substitute.');
-  }
-  if (/:6543\b/.test(template)) {
-    throw new Error('SUPABASE_DB_URL_TEMPLATE uses the transaction pooler (port 6543) — session pooler (5432) only.');
-  }
-  if (!/:5432\b/.test(template)) {
-    throw new Error('SUPABASE_DB_URL_TEMPLATE does not use port 5432 (session pooler) — refusing to guess.');
-  }
-
-  const url = template.replace('[YOUR-PASSWORD]', encodeURIComponent(password));
-  return { url, password };
 }
 
-module.exports = { loadDbCredentials, DB_ENV_PATH };
+function buildCreds(vars, { allowLoopback = false } = {}) {
+  const password = vars.SUPABASE_DB_PASSWORD;
+  const template = vars.SUPABASE_DB_URL_TEMPLATE;
+  if (!password) fail('SUPABASE_DB_PASSWORD is empty.');
+  if (/[\r\n\0]/.test(password)) fail('SUPABASE_DB_PASSWORD contains a control character.');
+  if (!template) fail('SUPABASE_DB_URL_TEMPLATE is empty.');
+  if (!template.includes('[YOUR-PASSWORD]')) fail('SUPABASE_DB_URL_TEMPLATE has no [YOUR-PASSWORD] placeholder.');
+
+  let u;
+  try {
+    u = new URL(template.replace('[YOUR-PASSWORD]', 'placeholder'));
+  } catch {
+    fail('SUPABASE_DB_URL_TEMPLATE is not a valid URL.');
+  }
+  if (u.protocol !== 'postgresql:' && u.protocol !== 'postgres:') fail('SUPABASE_DB_URL_TEMPLATE must be a postgresql:// URL.');
+  const host = u.hostname;
+  const loopback = LOOPBACK.has(host);
+  if (u.port === '6543') fail('SUPABASE_DB_URL_TEMPLATE uses the transaction pooler (6543); session pooler (5432) only.');
+  if (u.port !== '5432' && !(allowLoopback && loopback && /^\d+$/.test(u.port))) {
+    fail('SUPABASE_DB_URL_TEMPLATE must use port 5432 (session pooler).');
+  }
+  if (!loopback && !host.endsWith('.pooler.supabase.com')) fail('SUPABASE_DB_URL_TEMPLATE host is not a Supabase pooler host.');
+  if (loopback && !allowLoopback) fail('SUPABASE_DB_URL_TEMPLATE points at loopback; not allowed here.');
+  const user = decodeURIComponent(u.username);
+  if (!user) fail('SUPABASE_DB_URL_TEMPLATE has no user.');
+  if (!/^\/[A-Za-z0-9_]+$/.test(u.pathname)) fail('SUPABASE_DB_URL_TEMPLATE has an unexpected database name.');
+  const database = u.pathname.slice(1);
+  const sslmode = u.searchParams.get('sslmode') || 'require';
+  if (!['require', 'verify-ca', 'verify-full'].includes(sslmode) && !(sslmode === 'disable' && allowLoopback && loopback)) {
+    fail('SUPABASE_DB_URL_TEMPLATE has an unacceptable sslmode.');
+  }
+  const port = u.port;
+
+  // Everything that must never appear in printed output, in every encoding the
+  // tools are likely to echo.
+  const secrets = Array.from(new Set([
+    password,
+    encodeURIComponent(password),
+    encodeURI(password),
+    encodeURIComponent(password).replace(/%20/g, '+'),
+    user,
+    host,
+  ])).filter((s) => s && s.length >= 3);
+
+  const creds = {
+    // Strict allowlist + the PG* variables. This is the ONLY place the password leaves this module.
+    childEnv(tool) {
+      const allow = CHILD_ENV_ALLOW[tool];
+      if (!allow) fail(`unknown tool "${tool}".`);
+      const env = {};
+      for (const k of allow) if (process.env[k] !== undefined) env[k] = process.env[k];
+      return Object.assign(env, {
+        PGHOST: host,
+        PGPORT: port,
+        PGUSER: user,
+        PGDATABASE: database,
+        PGPASSWORD: password,
+        PGSSLMODE: sslmode,
+        PGCONNECT_TIMEOUT: '15',
+        PGAPPNAME: 'clearpass-db-tooling',
+        PGPASSFILE: '/dev/null',
+        PGSERVICEFILE: '/dev/null',
+      });
+    },
+    // The Supabase CLI insists on --db-url. A hostless stub carries nothing:
+    // host, port, user, database and password all come from the PG* environment.
+    cliDbUrl: 'postgresql:///' + database,
+    scrub(text) {
+      if (!text) return text;
+      let out = String(text);
+      for (const s of secrets) out = out.split(s).join('[REDACTED]');
+      return out;
+    },
+    toString() { return '[db-creds]'; },
+    toJSON() { return '[db-creds]'; },
+  };
+  return Object.freeze(creds);
+}
+
+// Production loader: fixed path, no argument or variable can redirect it.
+function loadDbCredentials() {
+  return buildCreds(parseEnvText(readFileSafely(DB_ENV_PATH)));
+}
+
+// Tests only: same checks against a temporary file. Nothing in the tooling calls this.
+function loadDbCredentialsFromForTest(file) {
+  return buildCreds(parseEnvText(readFileSafely(file)), { allowLoopback: true });
+}
+
+module.exports = { loadDbCredentials, loadDbCredentialsFromForTest, DB_ENV_PATH, CHILD_ENV_ALLOW };

@@ -1,12 +1,18 @@
 'use strict';
 
-// Runs the local `supabase` CLI (apps/mobile/server/node_modules/.bin/
-// supabase) with --db-url appended, built at call time from
-// ~/.config/clearpass/db.env — never composed into a shell string, never
-// passed through a shell (spawnSync with an argv array, shell: false), and
-// never logged: stdout/stderr are captured (not inherited) and scrubbed of
-// both the raw and percent-encoded password, and of the full URL, before
-// anything is written back out.
+// Runs the local `supabase` CLI (apps/mobile/server/node_modules/.bin/supabase)
+// against the database in ~/.config/clearpass/db.env.
+//
+// SEC-TOOL-1: the CLI insists on a --db-url, so we give it a hostless stub
+// ("postgresql:///postgres") that carries nothing. Host, port, user, database
+// and PASSWORD come from the PG* variables of a strict allowlisted child
+// environment (lib/dbCreds.js). No password, host, user or real URL is ever in
+// argv, so nothing secret is visible in /proc/<pid>/cmdline. No account-wide
+// SUPABASE_ACCESS_TOKEN is passed (the allowlist drops it).
+//
+// Never composed into a shell string, never passed through a shell, never
+// logged: stdout/stderr are captured and scrubbed of the password (raw and
+// encoded), user and host before anything is returned.
 
 const path = require('path');
 const { spawnSync } = require('child_process');
@@ -14,36 +20,27 @@ const { loadDbCredentials } = require('./dbCreds');
 
 const SUPABASE_BIN = path.join(__dirname, '..', '..', 'node_modules', '.bin', 'supabase');
 
-function scrub(text, secrets) {
-  if (!text) return text;
-  let out = text;
-  for (const secret of secrets) {
-    if (!secret) continue;
-    out = out.split(secret).join('[REDACTED]');
-  }
-  return out;
-}
-
 // args: CLI args BEFORE --db-url (e.g. ['migration', 'list']).
 // workdir: apps/mobile (where supabase/migrations lives) by default.
-// Returns { status, stdout, stderr } — both already scrubbed, safe to
-// print or parse.
-function runSupabaseCli(args, { workdir } = {}) {
-  const { url, password } = loadDbCredentials();
-  const fullArgs = [...args, '--db-url', url];
+// creds: injectable for tests only.
+// Returns { status, stdout, stderr, error } - already scrubbed, safe to print.
+function runSupabaseCli(args, { workdir, creds } = {}) {
+  const c = creds || loadDbCredentials();
+  const fullArgs = [...args, '--db-url', c.cliDbUrl];
   if (workdir) fullArgs.push('--workdir', workdir);
 
   const result = spawnSync(SUPABASE_BIN, fullArgs, {
+    env: c.childEnv('supabase'),
     encoding: 'utf8',
     shell: false,
+    timeout: 600000,
   });
 
-  const secrets = [password, encodeURIComponent(password), url];
   return {
     status: result.status,
-    stdout: scrub(result.stdout, secrets),
-    stderr: scrub(result.stderr, secrets),
-    error: result.error,
+    stdout: c.scrub(result.stdout),
+    stderr: c.scrub(result.stderr),
+    error: result.error ? new Error(c.scrub(result.error.message)) : undefined,
   };
 }
 
