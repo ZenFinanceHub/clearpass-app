@@ -2,11 +2,13 @@
 
 const { requireCronAuth } = require('./cronAuth');
 const { readinessEstimate } = require('./readinessEstimate');
+const { readinessAvailability, AWAITING_SYNC_TEXT } = require('./readinessAvailability');
 
 function weeklyParentEmailHtml(name, p) {
   // D24: recomputed with the shared estimate, never the stored score
   // (an older app version stores the retired formula there).
-  const readiness = readinessEstimate(p).value;
+  // D28: no figure when the learner's app has not synced a practice summary yet.
+  const readinessShown = readinessAvailability(p) === 'awaiting-sync' ? AWAITING_SYNC_TEXT : `${readinessEstimate(p).value}%`;
   const totalQ = p.totalQuestionsAnswered || 0;
   const streak = p.studyStreakDays || 0;
   const mocks = (p.mockTestHistory || []).length;
@@ -16,7 +18,7 @@ function weeklyParentEmailHtml(name, p) {
               <h2 style="color:#0D9488">Weekly Progress Update</h2>
               <p style="color:#374151">Here is <strong>${name}</strong>'s ClearPass progress this week:</p>
               <table style="width:100%;border-collapse:collapse;margin:16px 0;font-size:15px">
-                <tr style="background:#F0FDFA"><td style="padding:12px;font-weight:600;color:#374151">Readiness estimate</td><td style="padding:12px;font-weight:700;color:#0D9488">${readiness}%</td></tr>
+                <tr style="background:#F0FDFA"><td style="padding:12px;font-weight:600;color:#374151">Readiness estimate</td><td style="padding:12px;font-weight:700;color:#0D9488">${readinessShown}</td></tr>
                 <tr><td style="padding:12px;font-weight:600;color:#374151">Questions Answered</td><td style="padding:12px;color:#374151">${totalQ}</td></tr>
                 <tr style="background:#F9FAFB"><td style="padding:12px;font-weight:600;color:#374151">Study Streak</td><td style="padding:12px;color:#374151">${streak} days</td></tr>
                 <tr><td style="padding:12px;font-weight:600;color:#374151">Mock Tests Taken</td><td style="padding:12px;color:#374151">${mocks}</td></tr>

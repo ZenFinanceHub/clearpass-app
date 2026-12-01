@@ -20,7 +20,7 @@ function createStubSupabase() {
   const calls = [];
   const rows = {
     parent_email_subscriptions: [{ parent_email: 'parent@example.test', learner_id: 'learner-1' }],
-    user_progress: { progress: { readinessScore: 72, totalQuestionsAnswered: 400, studyStreakDays: 5, mockTestHistory: [{ score: 44 }] } },
+    user_progress: { progress: { practiceStats: { byTopic: { Alertness: { seen: 20, answered: 200, correct: 120 }, Attitude: { seen: 20, answered: 200, correct: 120 } } }, readinessScore: 72, totalQuestionsAnswered: 400, studyStreakDays: 5, mockTestHistory: [{ score: 44 }] } },
     profiles: { username: 'Sam' },
   };
   const client = {
@@ -112,7 +112,7 @@ test('weekly parent emails: correct secret -> 200, emails the confirmed subscrib
   assert.equal(sent[0].to, 'parent@example.test');
   assert.equal(sent[0].subject, 'ClearPass weekly update for Sam');
   // D24: the email shows the shared estimate, not the stored (possibly retired-formula) score.
-  const fixture = { readinessScore: 72, totalQuestionsAnswered: 400, studyStreakDays: 5, mockTestHistory: [{ score: 44 }] };
+  const fixture = { practiceStats: { byTopic: { Alertness: { seen: 20, answered: 200, correct: 120 }, Attitude: { seen: 20, answered: 200, correct: 120 } } }, readinessScore: 72, totalQuestionsAnswered: 400, studyStreakDays: 5, mockTestHistory: [{ score: 44 }] };
   assert.match(sent[0].html, new RegExp(`${readinessEstimate(fixture).value}%`));
   assert.doesNotMatch(sent[0].html, />72%</);
   assert.match(sent[0].html, /44 \/ 50/);
@@ -132,4 +132,18 @@ test('requireCronAuth: accepts only the exact secret', () => {
   assert.equal(requireCronAuth({ headers: { 'x-cron-secret': SECRET + ' ' } }, createRes(), env), false);
   assert.equal(requireCronAuth({ headers: { 'x-cron-secret': [SECRET] } }, createRes(), env), false);
   assert.equal(requireCronAuth({ headers: {} }, createRes(), env), false);
+});
+
+// D28: no misleading figure when the learner's app has not synced practice stats.
+test('parent email shows the approved wait message instead of a number when practiceStats are missing', () => {
+  const { weeklyParentEmailHtml } = require('./weeklyParentEmails');
+  const old = { totalQuestionsAnswered: 120, studyStreakDays: 4, mockTestHistory: [{ score: 40, total: 50, takenAt: '2026-11-20T10:00:00Z' }] };
+  const html = weeklyParentEmailHtml('Sam', old);
+  assert.ok(html.includes("Waiting for the learner's app to update"));
+  assert.ok(!/Readiness estimate<\/td><td[^>]*>\d+%/.test(html), 'no percentage for an unsynced learner');
+  const synced = weeklyParentEmailHtml('Sam', { ...old, practiceStats: { byTopic: { Alertness: { seen: 20, answered: 30, correct: 25 } } } });
+  assert.ok(/Readiness estimate<\/td><td[^>]*>\d+%/.test(synced));
+  assert.ok(!synced.includes("Waiting for the learner's app to update"));
+  const fresh = weeklyParentEmailHtml('Sam', {});
+  assert.ok(/Readiness estimate<\/td><td[^>]*>0%/.test(fresh), 'a learner with no history genuinely has nothing yet');
 });
